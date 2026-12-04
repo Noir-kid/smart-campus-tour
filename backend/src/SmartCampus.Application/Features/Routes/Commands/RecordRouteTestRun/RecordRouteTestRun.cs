@@ -68,6 +68,7 @@ public sealed class RecordRouteTestRunHandler(IRouteRevisionRepository repo, Tou
         if (revision.RouteId != route.Id || await repo.GetSubmissionsAsync(revision.Id, ct) is not { Count: > 0 })
             throw new ConflictException("Only a submitted route revision can be tested.", "ROUTE_NOT_SUBMITTED");
         await SubmitRouteRevisionHandler.EnsurePoisStillPass(repo, revision.Id, ct);
+        await RouteStartPoi.EnsureStillVerifiedAsync(repo, revision, ct);
         var stops = await repo.GetStopsAsync(revision.Id, ct);
         var traversed = revision.ViewerChoosesNextStop ? RequireTraversedOrder(stops, q.TraversedStopIds) : null;
         // Nobody types a duration any more: the run stores the estimate the schedule uses, until the column is dropped.

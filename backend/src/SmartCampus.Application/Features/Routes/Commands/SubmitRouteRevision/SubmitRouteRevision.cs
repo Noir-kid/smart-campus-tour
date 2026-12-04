@@ -47,6 +47,7 @@ public sealed class SubmitRouteRevisionHandler(IRouteRevisionRepository repo, IM
         await MapRetirement.EnsureActiveAsync(mapRepository, map.Id, ct);
         (await MapPreparationEligibility.LoadAsync(mapRepository, map, ct)).EnsureCanUse();
         await EnsurePoisStillPass(repo, current.Id, ct);
+        await RouteStartPoi.EnsureStillVerifiedAsync(repo, current, ct);
         var now = clock.GetUtcNow();
         repo.Add(new RouteRevisionSubmission { Id = Guid.NewGuid(), RouteRevisionId = current.Id,
             RequestId = request.RequestId, RequestHash = hash, SubmittedByUserId = c.ActorUserId, SubmittedAt = now });

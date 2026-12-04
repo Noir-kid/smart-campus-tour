@@ -331,6 +331,16 @@ public sealed class SchemaV11Tests
         await sender.Send(new RecordPoiVerificationCommand(Guid.Parse(Id(1)), lab.Id, 1,
             new(Guid.NewGuid(), 1, lab.RowVersion, "physical_1", "PASS", true, true, true, true, null, "Manual POI PASS.")));
         RouteRevisionStopInput LabStop() => new(lab.Revision.Id, 30, [new("FRONT", 30)]);
+        // ADR-0083: each start pose this route uses, (-1.5, -0.5) and later (-1, -0.4), is a POI Technical verified; a start
+        // POI needs no approved narration.
+        foreach (var (name, x, y) in new[] { ("Parking", -1.5m, -0.5m), ("Parking 2", -1m, -0.4m) })
+        {
+            var start = await sender.Send(new CreatePoiProposalCommand(Guid.Parse(Id(2)),
+                new(Guid.NewGuid(), new(map.Id, name, "Start", null, x, y, 0m, "FRONT"), PoiTestNarration.Draft)));
+            start = await sender.Send(new SubmitPoiProposalCommand(Guid.Parse(Id(2)), start.Id, new(Guid.NewGuid(), 1, start.RowVersion)));
+            await sender.Send(new RecordPoiVerificationCommand(Guid.Parse(Id(1)), start.Id, 1,
+                new(Guid.NewGuid(), 1, start.RowVersion, "physical_1", "PASS", true, true, true, true, null, "Manual POI PASS.")));
+        }
 
         // ADR-0060: passed POIs without approved narration cannot join a route.
         var unapproved = await Assert.ThrowsAsync<ConflictException>(() => sender.Send(new SaveRouteRevisionCommand(Guid.Parse(Id(2)), null,

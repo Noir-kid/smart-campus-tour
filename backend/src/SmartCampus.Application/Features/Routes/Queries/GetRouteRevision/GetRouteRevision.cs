@@ -108,6 +108,8 @@ internal static class RouteRevisionMapper
                 (await repo.GetSubmissionsAsync(historical.Id, ct)).Count > 0, historicalResult.Status, historicalResult.Effective?.Id,
                 historical.CreatedAt, historical.ViewerChoosesNextStop, historicalResult.LegCoverage));
         }
+        // ADR-0083: name the verified POI the start pose is; a revision saved before the rule may have none.
+        var startPoi = await RouteStartPoi.FindAsync(repo, revision, ct);
         return new RouteRevisionView(route.Id, revision.Id, revision.RevisionNumber, revision.Name, revision.Description,
             map.Id, map.MapKey, Convert.ToHexString(map.PackageSha256).ToLowerInvariant(), revision.StartX, revision.StartY,
             revision.StartYaw, revision.EndMode, revision.EndX, revision.EndY, revision.EndYaw,
@@ -120,6 +122,7 @@ internal static class RouteRevisionMapper
             route.IsOpenForNewTours, LegacyRouteRevision.For(route), schedule is null ? Tours.RouteScheduleFit.Unknown
                 : Tours.TourSchedule.ScheduleFit(schedule, expected), expected, retiredPoiNames, shared,
             scheduledTours.Where(tour => tour.RouteRevisionId == revision.Id).ToArray(),
-            revision.ViewerChoosesNextStop, applied.LegCoverage);
+            revision.ViewerChoosesNextStop, applied.LegCoverage,
+            StartPoiRevisionId: startPoi?.Revision.Id, StartPoiName: startPoi?.Revision.Name);
     }
 }

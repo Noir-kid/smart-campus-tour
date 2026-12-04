@@ -441,13 +441,15 @@ public sealed partial class RobotIntegritySqlTests
 
         public async Task<RouteRevisionView> TestedRoute()
         {
-            // A route needs two stops one metre apart (docs/lich-tour-theo-ca.md §2).
+            // A route needs two stops one metre apart (docs/lich-tour-theo-ca.md §2); ADR-0083: its start (2.5, 2.5) is a
+            // verified POI too, though not a stop.
             var stops = new List<RouteRevisionStopInput>();
-            foreach (var (name, x) in new[] { ("Thư viện", 1.5m), ("Phòng lab", 2.5m) })
+            foreach (var (name, x, y, stop) in new[] { ("Thư viện", 1.5m, 1.5m, true), ("Phòng lab", 2.5m, 1.5m, true), ("Bãi đỗ", 2.5m, 2.5m, false) })
             {
-                var proposal = await Send(new CreatePoiProposalCommand(staffId, new(Guid.NewGuid(), new(pilotMap.Id, name, "Tham quan", null, x, 1.5m, 0m, "FRONT"), PoiTestNarration.Draft)));
+                var proposal = await Send(new CreatePoiProposalCommand(staffId, new(Guid.NewGuid(), new(pilotMap.Id, name, "Tham quan", null, x, y, 0m, "FRONT"), PoiTestNarration.Draft)));
                 var submitted = await Send(new SubmitPoiProposalCommand(staffId, proposal.Id, new(Guid.NewGuid(), 1, proposal.RowVersion)));
                 await Send(new RecordPoiVerificationCommand(technicalId, proposal.Id, 1, new(Guid.NewGuid(), 1, submitted.RowVersion, First, "PASS", true, true, true, true, null, "Kiểm tra tại chỗ.")));
+                if (!stop) continue;
                 await NarrationSeed.ApproveAsync(Send, staffId, technicalId, proposal);
                 stops.Add(new(proposal.Revision.Id, 30, [new("FRONT", 30)]));
             }

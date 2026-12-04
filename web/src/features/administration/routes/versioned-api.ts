@@ -51,6 +51,11 @@ export type VersionedRoute = {
   viewerChoosesNextStop?: boolean
   /** ADR-0065: the legs the PASS runs since the newest FAIL drove; only on a voting route. */
   legCoverage?: RouteLegCoverage | null
+  /**
+   * ADR-0083: the POI Technical verified that the start pose is. Null when the start is not, or no longer, such a POI:
+   * the revision can then not be submitted or tested. An older server omits both.
+   */
+  startPoiRevisionId?: string | null; startPoiName?: string | null
   testRuns: RouteTestRun[]; revisionHistory: Array<{ revisionId: string; revisionNumber: number; mapVersionId: string; mapPackageSha256: string; configurationFingerprint: string; isSubmitted: boolean; verificationStatus: string; effectiveTestRunId: string | null; createdAt: string }>; eligibilityIssues: string[]
 }
 export type VersionedRouteDraft = {

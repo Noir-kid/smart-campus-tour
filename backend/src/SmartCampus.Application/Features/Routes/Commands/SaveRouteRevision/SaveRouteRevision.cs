@@ -118,6 +118,11 @@ public sealed class SaveRouteRevisionHandler(IRouteRevisionRepository repo, IMap
                 throw new ConflictException("A newer POI verification result supersedes the selected PASS.", "POI_VERIFICATION_STALE");
         }
         EnsureEachPoiOnce(poiIds.Select(id => byId[id].Revision).ToArray());
+        // ADR-0083: the start is a POI Technical verified, other than the stops; it needs no narration. Its proposal is not
+        // locked like the stops' (that lock must precede the map lock): a discard or retire racing this save is caught when
+        // the revision is submitted or tested, which look the start POI up again.
+        var start = await RouteStartPoi.RequireAsync(repo, map.Id, i.StartX, i.StartY, i.StartYaw,
+            poiIds.Select(id => byId[id].Revision.ProposalId).ToArray(), ct);
         // ADR-0060: a route uses only narration a second Staff approved. The text is snapshotted below; changing it later
         // does not touch this revision, and it is not part of the navigation fingerprint.
         var narrationByProposal = (await repo.GetApprovedNarrationsAsync(
@@ -219,7 +224,8 @@ public sealed class SaveRouteRevisionHandler(IRouteRevisionRepository repo, IMap
                 Convert.ToHexString(map.PackageSha256).ToLowerInvariant(), Convert.ToHexString(fingerprint).ToLowerInvariant(), false,
                 applied.Status, applied.Effective?.Id, revision.CreatedAt, revision.ViewerChoosesNextStop, applied.LegCoverage)], [],
             ScheduleFit: Tours.TourSchedule.ScheduleFit(schedule, expected), ExpectedDurationSeconds: expected,
-            ViewerChoosesNextStop: revision.ViewerChoosesNextStop, LegCoverage: applied.LegCoverage);
+            ViewerChoosesNextStop: revision.ViewerChoosesNextStop, LegCoverage: applied.LegCoverage,
+            StartPoiRevisionId: start.Revision.Id, StartPoiName: start.Revision.Name);
     }
 
     private async Task EnsurePoisUsableAsync(IReadOnlyCollection<Guid> poiRevisionIds, CancellationToken ct)

@@ -72,6 +72,20 @@ public sealed class EfRouteRevisionRepository(ApplicationDbContext db) : IRouteR
             .OrderByDescending(v => v.ProposalRevision.RevisionNumber)
             .ThenByDescending(v => v.CheckedAt).ThenByDescending(v => v.Id).FirstOrDefaultAsync(ct);
 
+    public async Task<IReadOnlyList<RoutePoiRevisionEvidence>> FindPoiEvidenceAtPoseAsync(Guid mapVersionId, decimal x, decimal y,
+        decimal yaw, CancellationToken ct)
+    {
+        var revisions = await db.PoiProposalRevisions.AsNoTracking()
+            .Where(r => r.MapVersionId == mapVersionId && r.X == x && r.Y == y && r.Yaw == yaw).ToArrayAsync(ct);
+        var result = new List<RoutePoiRevisionEvidence>(revisions.Length);
+        foreach (var revision in revisions)
+        {
+            var verification = await GetEffectivePoiVerificationAsync(revision.ProposalId, revision.NavigationFingerprint, ct);
+            if (verification is not null) result.Add(new RoutePoiRevisionEvidence(revision, verification));
+        }
+        return result;
+    }
+
     public async Task<IReadOnlyList<PoiProposalRevision>> FindPoiRevisionsAsync(IReadOnlyCollection<Guid> revisionIds, CancellationToken ct) =>
         revisionIds.Count == 0 ? [] : await db.PoiProposalRevisions.AsNoTracking().Where(r => revisionIds.Contains(r.Id)).ToArrayAsync(ct);
 

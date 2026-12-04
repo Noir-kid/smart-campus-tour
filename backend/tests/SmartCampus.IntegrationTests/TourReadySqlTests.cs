@@ -315,6 +315,8 @@ public sealed class TourReadySqlTests
         public Guid TourId { get; private set; }
         public RouteRevisionView Route { get; private set; } = null!;
         public Guid MapId { get; private set; }
+        /// <summary>ADR-0083: the verified POI at the harness start pose (2.5, 2.5).</summary>
+        public Guid StartPoiId { get; private set; }
         public DateTimeOffset Start { get; } =
             new(DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10)).ToDateTime(new TimeOnly(8, 15)), TimeSpan.FromHours(7));
         public ApplicationDbContext Context() => new(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(database.ConnectionString).Options);
@@ -370,6 +372,8 @@ public sealed class TourReadySqlTests
                 FROM dbo.MapVersions map CROSS JOIN dbo.Robots robot WHERE map.Id = '{map.Id}' AND robot.RobotCode = N'{Robot}';
                 """);
             var library = await VerifiedPoi(map.Id, "Thư viện", 1.5m, 1.5m);
+            // ADR-0083: the route starts at (2.5, 2.5), so that pose is a POI Technical verified.
+            StartPoiId = await VerifiedPoi(map.Id, "Bãi đỗ", 2.5m, 2.5m);
             // Every route has two stops (docs/lich-tour-theo-ca.md §2); twoStopsToEndPose now only adds the end pose.
             var stops = new List<RouteRevisionStopInput> { new(library, 30, [new("FRONT", 30)]),
                 new(await VerifiedPoi(map.Id, "Phòng lab", 2.5m, 1.5m), 45, [new("FRONT", 45)]) };

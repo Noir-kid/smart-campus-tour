@@ -122,6 +122,8 @@ Với ca bị khoá, danh sách ca trống hiện lý do `SHIFT_BLOCKED`, còn t
 |---|---|---|
 | `ROUTE_STOP_TOO_CLOSE` | 409 khi lưu tuyến | Điểm bắt đầu hoặc hai điểm dừng liền nhau (mọi cặp POI ở tuyến bầu chọn) gần nhau dưới `MinStopSeparationMeters` |
 | `ROUTE_END_POSE_NOT_START` | 409 khi lưu tuyến | Điểm kết thúc riêng không còn được lưu mới (ADR-0065) |
+| `ROUTE_START_POI_NOT_VERIFIED` | 409 khi lưu, gửi chạy thử hoặc ghi chạy thử tuyến | Điểm bắt đầu không phải POI đang đạt kiểm chứng của Kỹ thuật trên bản đồ của tuyến (ADR-0083) |
+| `ROUTE_START_POI_IS_STOP` | 409 khi lưu tuyến | POI làm điểm bắt đầu đang là điểm dừng của tuyến (ADR-0083) |
 | `ROUTE_VOTE_STOP_COUNT`, `ROUTE_VOTE_DWELL_TOO_SHORT`, `ROUTE_VOTE_END_MUST_RETURN` | 409 khi lưu tuyến bầu chọn | Ngoài 3–4 POI, dừng dưới 30 giây, hoặc không quay về điểm bắt đầu (ADR-0065) |
 | `ROUTE_TOO_LONG_FOR_SHIFT` | 409 khi lưu tuyến hoặc tạo Tour; lý do ở danh sách ca | Tuyến không vừa thời lượng tối đa của ca |
 | `SHIFT_BLOCKED` | 409 khi tạo Tour; lý do ở danh sách ca | Admin đã khoá ca hoặc ngày đó |

@@ -87,7 +87,9 @@ public sealed record RouteRevisionView(Guid RouteId, Guid RevisionId, int Revisi
     bool ViewerChoosesNextStop = false, RouteLegCoverageView? LegCoverage = null,
     // Only GET /api/routes fills it: whether any active robot is ready for this revision on its map, by the rule Tour
     // create applies (TourTarget.RobotBlockReason, ADR-0066). Null on every other view of a revision.
-    bool? HasReadyRobot = null);
+    bool? HasReadyRobot = null,
+    // ADR-0083: the verified POI at the start pose; null when the start is not, or no longer, such a POI.
+    Guid? StartPoiRevisionId = null, string? StartPoiName = null);
 public sealed record RouteAvailabilityRequest(Guid RequestId, string ExpectedRowVersion);
 /// <summary>A SCHEDULED or READY Tour on the route; the close of registration lets Staff screens label a quick Tour right.</summary>
 public sealed record RouteScheduledTourView(Guid Id, string Name, DateTimeOffset ScheduledStartAt, string State,
@@ -117,6 +119,11 @@ public interface IRouteRevisionRepository
     Task<MapVersion?> GetMapAsync(Guid mapVersionId, CancellationToken ct);
     Task<IReadOnlyList<RoutePoiRevisionEvidence>> GetPoiEvidenceAsync(IReadOnlyCollection<Guid> revisionIds, CancellationToken ct);
     Task<PoiVerificationRecord?> GetEffectivePoiVerificationAsync(Guid proposalId, byte[] fingerprint, CancellationToken ct);
+    /// <summary>
+    /// ADR-0083: POI revisions on this map version at exactly this pose, each with its effective verification (PASS or
+    /// not); revisions with no verification are left out. Used to find a route's start POI.
+    /// </summary>
+    Task<IReadOnlyList<RoutePoiRevisionEvidence>> FindPoiEvidenceAtPoseAsync(Guid mapVersionId, decimal x, decimal y, decimal yaw, CancellationToken ct);
     /// <summary>The current APPROVED narration of each of these POI proposals that has one (ADR-0060).</summary>
     Task<IReadOnlyList<PoiNarrationRevision>> GetApprovedNarrationsAsync(IReadOnlyCollection<Guid> proposalIds, CancellationToken ct);
     /// <summary>Untracked revisions with these ids; unknown ids are left out.</summary>

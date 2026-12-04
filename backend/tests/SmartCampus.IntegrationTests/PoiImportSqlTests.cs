@@ -455,7 +455,11 @@ public sealed partial class PoiImportSqlTests
         await using var h = await Harness.Create();
         var poi = await h.ContentPoi("POI_A");
 
-        AssertClearanceFailure(await Assert.ThrowsAsync<ValidationException>(() => h.SaveRoute(poi, startX: 1.1m, startY: 0.5m)));
+        // ADR-0083: the start must be a verified POI, and no POI can be placed this close to the wall.
+        Assert.Equal(RouteStartPoi.NotVerifiedCode, (await Assert.ThrowsAsync<ConflictException>(() =>
+            h.SaveRoute(poi, startX: 1.1m, startY: 0.5m, startPoi: false))).Code);
+        AssertClearanceFailure(await Assert.ThrowsAsync<ValidationException>(() => h.Send(new CreatePoiProposalCommand(h.StaffId, new(Guid.NewGuid(),
+            new(h.MapId, "Bãi đỗ sát tường", "Giới thiệu", null, 1.1m, 0.5m, 0m, "FRONT"), PoiTestNarration.Draft)))));
         // ADR-0065: a new save ends at the last POI or back at the start, so a separate end pose is refused first.
         Assert.Equal("ROUTE_END_POSE_NOT_START", (await Assert.ThrowsAsync<ConflictException>(() => h.SaveRoute(poi, endX: 1.1m, endY: 0.5m))).Code);
         Assert.Equal("ROUTE_END_POSE_NOT_START", (await Assert.ThrowsAsync<ConflictException>(() => h.SaveRoute(poi, endX: 3.5m, endY: 3.5m))).Code);
@@ -482,8 +486,9 @@ public sealed partial class PoiImportSqlTests
 
         AssertClearanceFailure(await Assert.ThrowsAsync<ValidationException>(() => h.Send(new CreatePoiRevisionCommand(h.StaffId, proposalId,
             new(Guid.NewGuid(), edited.CurrentRevision, edited.RowVersion, new(h.MapId, "Thư viện", "Giới thiệu", null, 1.15m, 0.5m, 0m, "FRONT"))))));
-        AssertClearanceFailure(await Assert.ThrowsAsync<ValidationException>(() => h.SaveRoute(edited.Revision.Id, startX: 0.4m, startY: 1.25m,
-            routeId: route.RouteId, expectedRevision: 2)));
+        // ADR-0083: a start that is no verified POI is refused before its clearance is measured.
+        Assert.Equal(RouteStartPoi.NotVerifiedCode, (await Assert.ThrowsAsync<ConflictException>(() => h.SaveRoute(edited.Revision.Id,
+            startX: 0.4m, startY: 1.25m, routeId: route.RouteId, expectedRevision: 2, startPoi: false))).Code);
     }
 
     [SchemaV11Fact]
@@ -754,15 +759,22 @@ public sealed partial class PoiImportSqlTests
 
         private Guid? secondStop;
 
-        /// <summary>A route of the given POI then a second stop at (3.5, 1.5), since a route needs two stops (docs/lich-tour-theo-ca.md §2).</summary>
+        private readonly HashSet<(decimal X, decimal Y)> startPois = [];
+
+        /// <summary>
+        /// A route of the given POI then a second stop at (3.5, 1.5), since a route needs two stops (docs/lich-tour-theo-ca.md §2).
+        /// ADR-0083: the start pose is first imported as a verified POI (no narration needed), unless <paramref name="startPoi"/> is false.
+        /// </summary>
         public async Task<RouteRevisionView> SaveRoute(Guid poiRevisionId, decimal startX = 2.5m, decimal startY = 2.5m,
-            decimal? endX = null, decimal? endY = null, Guid? routeId = null, int expectedRevision = 0)
+            decimal? endX = null, decimal? endY = null, Guid? routeId = null, int expectedRevision = 0, bool startPoi = true)
         {
             if (secondStop is null)
             {
                 var proposalId = (await Import([File("second-stop.yaml", "POI_SECOND_STOP", x: 3.5m, y: 1.5m)])).CreatedProposalIds[0];
                 secondStop = (await AddStaffContent(proposalId, "Phòng lab", "Đây là phòng lab.")).Revision.Id;
             }
+            if (startPoi && startPois.Add((startX, startY)))
+                await Import([File($"start-{startPois.Count}.yaml", $"POI_START_{startPois.Count}", name: "Bãi đỗ", x: startX, y: startY)]);
             return await Send(new SaveRouteRevisionCommand(staffId, routeId, new(Guid.NewGuid(), expectedRevision, "Tuyến nhập", null, MapId,
                 startX, startY, 0m, endX is null ? "LAST_POI" : "POSE", endX, endY, endX is null ? null : 0m,
                 [new(poiRevisionId, 30, [new("FRONT", 10)]), new(secondStop.Value, 30, [new("FRONT", 10)])])));

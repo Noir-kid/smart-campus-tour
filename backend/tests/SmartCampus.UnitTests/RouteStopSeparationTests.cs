@@ -162,8 +162,20 @@ public sealed class RouteStopSeparationTests
             }).ToArray()),
         nameof(IRouteRevisionRepository.GetEffectivePoiVerificationAsync) => Task.FromResult<PoiVerificationRecord?>(
             Known.Single(e => e.Revision.ProposalId == (Guid)args[0]! && e.Revision.NavigationFingerprint.SequenceEqual((byte[])args[1]!)).Verification),
+        // ADR-0083: every start pose these tests use is a verified POI of its own, so only the distance rules decide.
+        nameof(IRouteRevisionRepository.FindPoiEvidenceAtPoseAsync) => Task.FromResult<IReadOnlyList<RoutePoiRevisionEvidence>>(
+            [StartPoi((decimal)args[1]!, (decimal)args[2]!, (decimal)args[3]!)]),
+        nameof(IRouteRevisionRepository.FindPoiProposalsAsync) => Task.FromResult<IReadOnlyList<PoiProposal>>([]),
         _ => throw new NotImplementedException(method.Name)
     });
+
+    private static RoutePoiRevisionEvidence StartPoi(decimal x, decimal y, decimal yaw)
+    {
+        var fingerprint = Guid.NewGuid().ToByteArray();
+        return new(new PoiProposalRevision { Id = Guid.NewGuid(), ProposalId = Guid.NewGuid(), MapVersionId = Map.Id, Name = "Bãi đỗ",
+                X = x, Y = y, Yaw = yaw, NavigationFingerprint = fingerprint },
+            new PoiVerificationRecord { Id = Guid.NewGuid(), MapVersionId = Map.Id, ResultCode = "PASS", NavigationFingerprint = fingerprint });
+    }
 
     private static IEnumerable<RoutePoiRevisionEvidence> Known => Registry.Values;
 

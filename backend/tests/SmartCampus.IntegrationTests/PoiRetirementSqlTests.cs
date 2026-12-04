@@ -74,6 +74,7 @@ public sealed partial class PoiImportSqlTests
             await using var h = await Harness.Create();
             var target = await Passed(h, "POI_RACE", "Thư viện", 1.5m, 3.5m);
             var other = await Passed(h, "POI_OTHER", "Hội trường", 1.5m, 1.5m);
+            await Passed(h, "POI_START", "Bãi đỗ", 2.5m, 2.5m); // ADR-0083: the start (2.5, 2.5) is a verified POI.
             var stops = new List<RouteRevisionStopInput> { new(target.Revision.Id, 30, [new("FRONT", 10)]), new(other.Revision.Id, 30, [new("FRONT", 10)]) };
 
             var discard = Capture(h.Send(new DiscardPoiProposalCommand(h.StaffId, target.Id, new(target.CurrentRevision, target.RowVersion))));

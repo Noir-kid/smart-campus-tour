@@ -50,8 +50,8 @@ const samePose = (a: PickerPose, b: PickerPose) =>
 // offered (ADR-0065, ROUTE_END_POSE_NOT_START); a revision saved with one stays readable, but a new save chooses again.
 type EndChoice = 'LAST_POI' | 'START'
 // Plain words first; the map coordinates stay as a small second line for whoever checks them against the map.
-const poseSummary = (pose: PickerPose) => placed(pose) ? <>
-  <span className="block">{`Đã chọn trên bản đồ, robot quay hướng ${yawDegrees(pose.yaw!)}°`}</span>
+const poseSummary = (pose: PickerPose, poiName?: string) => placed(pose) ? <>
+  <span className="block">{`${poiName ? `POI ${poiName}` : 'Vị trí tự chọn trên bản đồ'}, robot quay hướng ${yawDegrees(pose.yaw!)}°`}</span>
   <span className="block font-mono text-xs text-muted">{`x ${pose.x!.toFixed(2)} m · y ${pose.y!.toFixed(2)} m`}</span>
 </> : 'Chưa chọn'
 // docs/lich-tour-theo-ca.md §2. The server checks the same bounds; these only say so before Save.
@@ -165,6 +165,12 @@ export default function StaffManageRouteFormPage() {
   const tooClose = (pose: PickerPose) => Boolean(raster.map && clearance != null && pose.x != null && pose.y != null
     && poseClearance(raster.map, raster.map.pixels ?? null, { x: pose.x, y: pose.y }, clearance) === 'blocked')
   const startTooClose = tooClose(startPose) && !kept(startPose, saved?.startX, saved?.startY)
+  // ADR-0083: the start is a POI Technical verified (no narration needed), so it is picked from those POIs, never placed
+  // freely. A start kept from the edited revision is trusted unless the server said it is no such POI
+  // (startPoiRevisionId null; an older server omits the field). The server checks again on save, submit and every run.
+  const startPoi = available.find(poi => samePose(startPose, poi.revision)) ?? null
+  const startKept = kept(startPose, saved?.startX, saved?.startY) && startPose.yaw === saved?.startYaw
+  const startNotPoi = placed(startPose) && !startPoi && !(startKept && saved?.startPoiRevisionId !== null)
   const poiName = (id: string) => stopPoi(id)?.name ?? 'POI không còn trong danh sách'
   // Both rules come with the map version from the server; without them the server alone decides.
   const minStops = chosenMap?.routeMinStops
@@ -222,14 +228,15 @@ export default function StaffManageRouteFormPage() {
       closeStops && `${closeStops[0].name} và ${closeStops[1].name} quá gần nhau`,
       unapprovedStops.length > 0 && `bỏ chọn ${unapprovedStops.join(', ')} hoặc duyệt thuyết minh trước (chưa có thuyết minh đã duyệt)`,
       retiredStops.length > 0 && `bỏ điểm dừng ${retiredStops.join(', ')} (POI đã ngưng dùng) hoặc dùng lại POI`],
-    [!placed(startPose) && 'chọn điểm bắt đầu và hướng', startTooClose && 'điểm bắt đầu quá sát vật cản',
+    [!placed(startPose) && 'chọn POI làm điểm bắt đầu', startNotPoi && 'chọn điểm bắt đầu là một POI đã đạt kiểm chứng',
+      startTooClose && 'điểm bắt đầu quá sát vật cản',
       startNearStop && `điểm bắt đầu quá gần điểm dừng ${startNearStop.name}`,
       endChoice === null && 'chọn điểm kết thúc'],
     [],
   ].map(list => list.filter((item): item is string => Boolean(item)))
   const firstOpen = missingByStep.findIndex(list => list.length > 0)
   // Red only for a real problem (too close, against an obstacle, a map that lost its check); what is simply still to do reads grey.
-  const problemByStep = [mapNotReady, Boolean(closeStops) || unapprovedStops.length > 0 || retiredStops.length > 0, Boolean(startTooClose || startNearStop), false]
+  const problemByStep = [mapNotReady, Boolean(closeStops) || unapprovedStops.length > 0 || retiredStops.length > 0, Boolean(startTooClose || startNearStop || startNotPoi), false]
   const goTo = (index: number) => { setStep(index); setFurthest(current => Math.max(current, index)); setError(null) }
 
   const moveStop = (index: number, offset: number) => setStopsOverride(current => {
@@ -407,10 +414,11 @@ export default function StaffManageRouteFormPage() {
       </section>}
 
       {step === 2 && <div className="space-y-4">
-        <PoseStep title="Điểm bắt đầu" help="Nơi robot đứng chờ trước khi Tour bắt đầu, ví dụ chỗ đỗ. Không bắt buộc trùng một POI."
+        <PoseStep title="Điểm bắt đầu" help="Nơi robot đứng chờ trước khi Tour bắt đầu, ví dụ chỗ đỗ. Điểm bắt đầu là một POI đã được Kỹ thuật kiểm đạt và không phải điểm dừng; POI này không cần thuyết minh."
           pose={startPose} onChange={pose => updateDraft({ startX: pose.x, startY: pose.y, startYaw: pose.yaw, ...(endChoice === 'START' && { endX: pose.x, endY: pose.y, endYaw: pose.yaw }) })}
           raster={raster} clearance={clearance} tooClose={startTooClose} pois={available} stopIds={takenPoiRevisions}
-          nearStop={startNearStop} nearStopLabel="Điểm bắt đầu" minSeparation={minSeparation} placing="điểm bắt đầu" stops={stopPois} />
+          nearStop={startNearStop} nearStopLabel="Điểm bắt đầu" minSeparation={minSeparation} placing="điểm bắt đầu" stops={stopPois}
+          notPoi={startNotPoi} />
         <section aria-label="Điểm kết thúc" className={`${panelClass} space-y-3 p-4`}>
           <div><h2 className="font-semibold">Điểm kết thúc</h2><p className="mt-1 text-xs text-[#64748b]">Robot dừng ở đâu khi hết tuyến.</p></div>
           {separateEndKept && <p role="status" className="rounded-lg bg-[#fffaf0] px-3 py-2 text-xs text-[#7d5310]">Bản đang dùng kết thúc ở một vị trí riêng. Tuyến lưu mới chỉ kết thúc tại điểm dừng cuối hoặc quay về điểm bắt đầu, hãy chọn một trong hai.</p>}
@@ -438,7 +446,7 @@ export default function StaffManageRouteFormPage() {
           <ReviewRow label="Tên tuyến" onEdit={() => goTo(0)}>{draft.name.trim()}{draft.description.trim() && <span className="block text-xs text-[#64748b]">{draft.description.trim()}</span>}</ReviewRow>
           <ReviewRow label="Bản đồ" onEdit={() => goTo(0)}>{chosenMap ? mapLabel(chosenMap.map) : '-'}</ReviewRow>
           <ReviewRow label={`Điểm dừng (${stops.length})`} onEdit={() => goTo(1)}><ol className="list-inside list-decimal">{stops.map(stop => <li key={stop.poiRevisionId}>{poiName(stop.poiRevisionId)} · dừng {stop.dwellSeconds} giây{narrationSeconds(stopPoi(stop.poiRevisionId)) != null && ` · thuyết minh ~${narrationSeconds(stopPoi(stop.poiRevisionId))} giây`}</li>)}</ol></ReviewRow>
-          <ReviewRow label="Điểm bắt đầu" onEdit={() => goTo(2)}><span>{poseSummary(startPose)}</span></ReviewRow>
+          <ReviewRow label="Điểm bắt đầu" onEdit={() => goTo(2)}><span>{poseSummary(startPose, startPoi?.revision.name)}</span></ReviewRow>
           <ReviewRow label="Viewer chọn điểm" onEdit={() => goTo(1)}>{voting ? 'Có. POI đầu là điểm cố định, các POI sau do học sinh bầu.' : 'Không, robot đi theo thứ tự đã đặt.'}</ReviewRow>
           <ReviewRow label="Điểm kết thúc" onEdit={() => goTo(2)}>{endChoice === 'LAST_POI' ? 'Dừng tại điểm dừng cuối' : endChoice === 'START' ? 'Quay về điểm bắt đầu' : 'Chưa chọn'}</ReviewRow>
           <ReviewRow label="Lộ trình" onEdit={() => goTo(1)}>
@@ -496,6 +504,9 @@ const VOTE_SAVE_ERRORS: Record<string, string> = {
   ROUTE_VOTE_DWELL_TOO_SHORT: `Tuyến cho Viewer chọn điểm tiếp theo cần dừng ít nhất ${MIN_VOTE_DWELL_SECONDS} giây ở mỗi điểm để học sinh kịp bầu. Sửa thời gian dừng ở bước 2 rồi lưu lại.`,
   ROUTE_VOTE_END_MUST_RETURN: 'Tuyến cho Viewer chọn điểm tiếp theo phải quay về điểm bắt đầu. Chọn Quay về điểm bắt đầu ở bước 3 rồi lưu lại.',
   ROUTE_END_POSE_NOT_START: 'Điểm kết thúc chỉ được là điểm dừng cuối hoặc điểm bắt đầu. Chọn lại ở bước 3 rồi lưu lại.',
+  // ADR-0083.
+  ROUTE_START_POI_NOT_VERIFIED: 'Điểm bắt đầu phải là một POI đã được Kỹ thuật kiểm đạt. Chọn lại POI làm điểm bắt đầu ở bước 3 rồi lưu lại.',
+  ROUTE_START_POI_IS_STOP: 'POI làm điểm bắt đầu đang là điểm dừng của tuyến. Chọn POI khác ở bước 3, hoặc bỏ điểm dừng đó ở bước 2, rồi lưu lại.',
 }
 
 /** Says why a route save was refused; a stop-distance refusal names the stop (docs/lich-tour-theo-ca.md §6). */
@@ -520,12 +531,15 @@ function routeSaveError(cause: unknown) {
   return message
 }
 
-/** One pose on the route's map: pick it on the map, or copy a POI's pose as a shortcut. */
-function PoseStep({ title, help, pose, onChange, raster, clearance, tooClose, pois, stopIds, nearStop, nearStopLabel, minSeparation, placing, stops }: {
+/**
+ * The route start (ADR-0083): one of the map's POIs that Technical verified, picked from the list; the map only shows
+ * where it is. A start kept from an older revision that is no such POI reads as a free position and must be chosen again.
+ */
+function PoseStep({ title, help, pose, onChange, raster, clearance, tooClose, pois, stopIds, nearStop, nearStopLabel, minSeparation, placing, stops, notPoi }: {
   title: string; help: string; pose: PickerPose; onChange: (pose: PickerPose) => void
   raster: ReturnType<typeof useMapRaster>; clearance: number | undefined; tooClose: boolean; pois: PoiProposal[]
   stopIds: Set<string>; nearStop: NearStop | null; nearStopLabel: string; minSeparation: number | undefined
-  placing: string; stops: Array<{ x: number; y: number; name: string }>
+  placing: string; stops: Array<{ x: number; y: number; name: string }>; notPoi: boolean
 }) {
   const [mode, setMode] = useState<PickerMode>('position')
   const copy = (value: string) => {
@@ -536,8 +550,8 @@ function PoseStep({ title, help, pose, onChange, raster, clearance, tooClose, po
   const source = pois.find(poi => samePose(pose, poi.revision))?.revision.id ?? ''
   return <section aria-label={title} className={`${panelClass} space-y-3 p-4`}>
     <div><h2 className="font-semibold">{title}</h2><p className="mt-1 text-xs text-[#64748b]">{help}</p></div>
-    <label className="block text-sm">Lấy vị trí có sẵn<select title="" className={`${inputClass} mt-1`} value={source} onChange={e => copy(e.target.value)}>
-      <option value="">{placed(pose) ? 'Vị trí tự chọn trên bản đồ' : '— Chọn để chép vị trí và hướng —'}</option>
+    <label className="block text-sm">POI làm điểm bắt đầu<select title="" className={`${inputClass} mt-1`} value={source} onChange={e => copy(e.target.value)}>
+      <option value="">{placed(pose) ? 'Vị trí tự chọn trên bản đồ' : '— Chọn một POI đã đạt kiểm chứng —'}</option>
       {/* A stop's own pose would leave the robot nowhere to go, so stops are shown but cannot be picked. */}
       {pois.map(poi => stopIds.has(poi.revision.id)
         ? <option key={poi.revision.id} value={poi.revision.id} disabled className="text-[#94a3b8]">POI {poi.revision.name} (đang là điểm dừng)</option>
@@ -546,10 +560,11 @@ function PoseStep({ title, help, pose, onChange, raster, clearance, tooClose, po
     {raster.error
       ? <Notice tone="danger" action={<button type="button" onClick={raster.retry} className={buttonClass('secondary', 'sm')}>Thử lại</button>}>{raster.error}</Notice>
       : raster.map
-        ? <PoiPosePicker map={raster.map} pose={pose} editable mode={mode} onModeChange={setMode} onPoseChange={onChange} clearanceMeters={clearance}
+        ? <PoiPosePicker map={raster.map} pose={pose} editable={false} mode={mode} onModeChange={setMode} onPoseChange={onChange} clearanceMeters={clearance}
           placing={placing} landmarks={stops.map((stop, index) => ({ x: stop.x, y: stop.y, name: stop.name, label: String(index + 1) }))} landmarkRadiusMeters={minSeparation} />
         : <p role="status" className="grid min-h-48 place-items-center rounded-xl bg-[#f8fafc] text-sm text-[#64748b]">Đang tải bản đồ…</p>}
     {!placed(pose) && <p className="text-sm text-[#64748b]">Chưa chọn</p>}
+    {notPoi && <p role="alert" className="text-xs text-[#b23e18]">Bản đang dùng bắt đầu ở một vị trí tự chọn, không phải POI đã đạt kiểm chứng. Tuyến lưu mới phải bắt đầu tại một POI đã được Kỹ thuật kiểm đạt: chọn POI ở trên.</p>}
     {tooClose && clearance != null && <p role="alert" className="text-xs text-[#b23e18]">{clearanceMessage(clearance)}</p>}
     {nearStop && minSeparation != null && <p role="alert" className="text-xs text-[#b23e18]">{nearStopLabel} cách điểm dừng {nearStop.name} {metres(nearStop.meters)} m, cần ít nhất {metres(minSeparation)} m. Chọn vị trí xa hơn.</p>}
   </section>

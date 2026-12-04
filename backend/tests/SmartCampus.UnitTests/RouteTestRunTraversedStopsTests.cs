@@ -159,9 +159,17 @@ public sealed class RouteTestRunTraversedStopsTests
                 nameof(IRouteRevisionRepository.GetStopsAsync) => Task.FromResult<IReadOnlyList<RouteRevisionStop>>(Stops[(Guid)args![0]!]),
                 nameof(IRouteRevisionRepository.GetRevisionsAsync) => Task.FromResult(Revisions),
                 nameof(IRouteRevisionRepository.GetTestRunsForRouteAsync) => Task.FromResult(Runs),
+                // ADR-0083: the start pose is a verified POI on the map.
+                nameof(IRouteRevisionRepository.FindPoiEvidenceAtPoseAsync) => Task.FromResult<IReadOnlyList<RoutePoiRevisionEvidence>>(
+                    [StartPoi((Guid)args![0]!, (decimal)args[1]!, (decimal)args[2]!, (decimal)args[3]!)]),
                 _ => Empty(targetMethod.ReturnType)
             };
         }
+
+        private static RoutePoiRevisionEvidence StartPoi(Guid mapId, decimal x, decimal y, decimal yaw) =>
+            new(new PoiProposalRevision { Id = Guid.NewGuid(), ProposalId = Guid.NewGuid(), MapVersionId = mapId, Name = "Bãi đỗ",
+                    X = x, Y = y, Yaw = yaw, NavigationFingerprint = [7] },
+                new PoiVerificationRecord { Id = Guid.NewGuid(), MapVersionId = mapId, ResultCode = "PASS", NavigationFingerprint = [7] });
 
         private static object? Empty(Type returnType)
         {

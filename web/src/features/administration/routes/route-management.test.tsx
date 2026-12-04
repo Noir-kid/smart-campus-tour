@@ -62,7 +62,7 @@ function renderAt(path: string, client = new QueryClient({ defaultOptions: { que
 
 const next = () => fireEvent.click(screen.getByRole('button', { name: /^Tiếp/ }))
 // The pose picker needs the raster, which these tests do not serve; copying a POI's pose is the same draft change.
-const startFromPoi = (poiRevisionId: string) => fireEvent.change(within(screen.getByRole('region', { name: 'Điểm bắt đầu' })).getByLabelText('Lấy vị trí có sẵn'), { target: { value: poiRevisionId } })
+const startFromPoi = (poiRevisionId: string) => fireEvent.change(within(screen.getByRole('region', { name: 'Điểm bắt đầu' })).getByLabelText('POI làm điểm bắt đầu'), { target: { value: poiRevisionId } })
 
 describe('Staff versioned Route workflow', () => {
   beforeEach(() => {
@@ -516,10 +516,10 @@ describe('Staff versioned Route workflow', () => {
     expect(screen.getByRole('button', { name: /^Tiếp/ })).toBeDisabled()
     // ADR-0065: the end is the last stop or the start; a separate end pose is no longer offered.
     expect(screen.queryByRole('radio', { name: /Về một vị trí riêng/ })).not.toBeInTheDocument()
-    expect(screen.getByText('Cần: chọn điểm bắt đầu và hướng.')).toBeInTheDocument()
+    expect(screen.getByText('Cần: chọn POI làm điểm bắt đầu.')).toBeInTheDocument()
     startFromPoi('poi-rev-parking')
     // The copy select keeps naming the POI the start came from instead of falling back to its placeholder.
-    expect(within(screen.getByRole('region', { name: 'Điểm bắt đầu' })).getByLabelText('Lấy vị trí có sẵn')).toHaveValue('poi-rev-parking')
+    expect(within(screen.getByRole('region', { name: 'Điểm bắt đầu' })).getByLabelText('POI làm điểm bắt đầu')).toHaveValue('poi-rev-parking')
     fireEvent.click(screen.getByRole('radio', { name: /Quay về điểm bắt đầu/ }))
     expect(screen.queryByRole('region', { name: 'Vị trí kết thúc' })).not.toBeInTheDocument()
     next()
@@ -638,7 +638,7 @@ describe('Staff versioned Route workflow', () => {
     renderAt('/staff/manage/routes/route-1/edit')
     await screen.findByLabelText('Tên tuyến')
     fireEvent.click(screen.getByRole('button', { name: /Bước 3/ }))
-    const copy = within(screen.getByRole('region', { name: 'Điểm bắt đầu' })).getByLabelText('Lấy vị trí có sẵn')
+    const copy = within(screen.getByRole('region', { name: 'Điểm bắt đầu' })).getByLabelText('POI làm điểm bắt đầu')
     expect(copy).toHaveValue('poi-rev-parking')
   })
 
@@ -647,7 +647,26 @@ describe('Staff versioned Route workflow', () => {
     renderAt('/staff/manage/routes/route-1/edit')
     await screen.findByLabelText('Tên tuyến')
     fireEvent.click(screen.getByRole('button', { name: /Bước 3/ }))
-    expect(within(screen.getByRole('region', { name: 'Điểm bắt đầu' })).getByLabelText('Lấy vị trí có sẵn')).toHaveValue('')
+    expect(within(screen.getByRole('region', { name: 'Điểm bắt đầu' })).getByLabelText('POI làm điểm bắt đầu')).toHaveValue('')
+  })
+
+  // ADR-0083: the server says the kept start is no verified POI; a new save must pick one.
+  it('asks for a POI start when the edited revision starts at a free position', async () => {
+    currentRoute = { ...currentRoute, startPoiRevisionId: null, startPoiName: null } as typeof currentRoute
+    extraProposals = [{ ...proposals[2], id: 'p-bench', revision: { ...proposals[2].revision, id: 'poi-rev-bench', name: 'Bench', x: 12.6, y: 21.6 }, narration: null }]
+    renderAt('/staff/manage/routes/route-1/edit')
+    await screen.findByLabelText('Tên tuyến')
+    fireEvent.click(screen.getByRole('button', { name: /Bước 3/ }))
+    const start = within(screen.getByRole('region', { name: 'Điểm bắt đầu' }))
+    expect(start.getByRole('alert')).toHaveTextContent('Bản đang dùng bắt đầu ở một vị trí tự chọn, không phải POI đã đạt kiểm chứng.')
+    expect(screen.getByText('Chưa sang bước tiếp được: chọn điểm bắt đầu là một POI đã đạt kiểm chứng.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Tiếp/ })).toBeDisabled()
+    // A verified POI with no approved narration is a valid start.
+    startFromPoi('poi-rev-bench')
+    expect(start.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Tiếp/ })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: /^Tiếp/ }))
+    expect(within(screen.getByRole('region', { name: 'Xem lại và lưu' })).getByText('POI Bench, robot quay hướng 0°')).toBeInTheDocument()
   })
 
   it('does not offer a stop as the start and names the stop a pose is too close to', async () => {
@@ -1083,12 +1102,14 @@ describe('Staff versioned Route workflow', () => {
     expect(screen.queryByText('Đã đạt')).not.toBeInTheDocument()
   })
 
-  it('names what step 3 places and keeps radians under technical details', async () => {
+  it('shows the start on the map without letting it be placed there, and keeps radians under technical details', async () => {
     renderAt('/staff/manage/routes/route-1/edit')
     await screen.findByLabelText('Tên tuyến')
     fireEvent.click(screen.getByRole('button', { name: /Bước 3/ }))
     const start = within(screen.getByRole('region', { name: 'Điểm bắt đầu' }))
-    expect(await start.findByText('Bấm vào bản đồ để đặt điểm bắt đầu.')).toBeInTheDocument()
+    // ADR-0083: the start is a verified POI picked from the list, so the map only shows it.
+    expect(await start.findByText('Vị trí đã khóa, chỉ xem và di chuyển bản đồ.')).toBeInTheDocument()
+    expect(start.queryByText('Bấm vào bản đồ để đặt điểm bắt đầu.')).not.toBeInTheDocument()
     expect(start.getByText('0°')).toBeInTheDocument()
     expect(start.getByText('Chi tiết kỹ thuật').closest('details')).not.toHaveAttribute('open')
   })

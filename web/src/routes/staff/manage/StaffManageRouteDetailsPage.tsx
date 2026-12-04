@@ -110,7 +110,9 @@ export default function StaffManageRouteDetailsPage() {
   const area = mapAreaName(maps.data, { mapVersionId: value.mapVersionId })
   const start = { x: value.startX, y: value.startY }
   const end = value.endMode === 'POSE' && value.endX != null && value.endY != null ? { x: value.endX, y: value.endY } : null
-  const canSubmit = isCurrentRevision && !value.isSubmitted && !hasUnverifiedPoi && !submitMutation.isPending
+  // ADR-0083: the server refuses to submit or test a revision whose start is no verified POI (an older server omits the field).
+  const startNotPoi = isCurrentRevision && value.startPoiRevisionId === null && value.verificationStatus !== 'PASS'
+  const canSubmit = isCurrentRevision && !value.isSubmitted && !hasUnverifiedPoi && !startNotPoi && !submitMutation.isPending
   const reload = async () => { submitMutation.reset(); await route.refetch() }
   const viewedSave = value.revisionHistory.find(revision => revision.revisionId === value.revisionId)
   const status = staffRouteStatus(value)
@@ -121,6 +123,9 @@ export default function StaffManageRouteDetailsPage() {
       {/* One "Sửa tuyến" button, in the header: the banner and the notice below only say what to do. */}
       <RouteFailBanner route={value} nextStep={isCurrentRevision ? FAIL_NEXT_STEPS : undefined} />
       {isCurrentRevision && <NewerPoiRevisionNotice route={value} />}
+      {startNotPoi && <Notice tone="warn">
+        Điểm bắt đầu của bản này không phải POI đã được Kỹ thuật kiểm đạt, nên chưa gửi hay chạy thử được. Bấm Sửa tuyến ở đầu trang, chọn POI làm điểm bắt đầu rồi lưu lại.
+      </Notice>}
       {retiredPoi && <Notice tone="warn">
         Tuyến có POI đã ngưng dùng: {value.retiredPoiNames!.join(', ')}. Không tạo được Tour mới trên phiên bản này; Tour đã tạo vẫn chạy như cũ. Bấm Sửa tuyến ở đầu trang để lưu phiên bản mới không có POI này, hoặc dùng lại POI.
       </Notice>}

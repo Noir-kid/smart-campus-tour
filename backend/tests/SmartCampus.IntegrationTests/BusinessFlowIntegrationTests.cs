@@ -762,6 +762,29 @@ public sealed class BusinessFlowIntegrationTests
                 evidenceNote = "SIMULATED BACKEND TEST evidence; no physical robot test was run." });
         Assert.Equal(HttpStatusCode.OK, verifyLab.StatusCode);
 
+        // ADR-0083: every start this flow saves, (0.5, 1.5) and later (1.5, 1.5), is a POI Technical verified. A start POI
+        // keeps the narration draft it was created with: it needs no approved narration.
+        foreach (var (startName, startX) in new[] { ("Parking", 0.5m), ("Parking 2", 1.5m) })
+        {
+            using var createStart = await Json(host.Client, HttpMethod.Post, "/api/staff/poi-proposals", staffToken,
+                new { requestId = Guid.NewGuid(), draft = new { mapVersionId = mapId, name = startName, purpose = "Start",
+                    description = "Integration test", x = startX, y = 1.5m, yaw = 0m, cameraPreset = "FRONT", narrationText = "Điểm xuất phát.", fallbackVideoUrl = (string?)null }, narration = new { narrationText = "Thuyết minh thử." } });
+            Assert.Equal(HttpStatusCode.OK, createStart.StatusCode);
+            var startProposal = (await Body(createStart)).GetProperty("data");
+            var startProposalId = startProposal.GetProperty("id").GetGuid();
+            using var submitStart = await Json(host.Client, HttpMethod.Post, $"/api/staff/poi-proposals/{startProposalId}/submit", staffToken,
+                new { requestId = Guid.NewGuid(), expectedRevisionNumber = 1, expectedRowVersion = startProposal.GetProperty("rowVersion").GetString() });
+            Assert.Equal(HttpStatusCode.OK, submitStart.StatusCode);
+            using var verifyStart = await Json(host.Client, HttpMethod.Post,
+                $"/api/technical/poi-proposals/{startProposalId}/revisions/1/verification", technicalToken,
+                new { requestId = Guid.NewGuid(), expectedRevisionNumber = 1,
+                    expectedRowVersion = (await Body(submitStart)).GetProperty("data").GetProperty("rowVersion").GetString(),
+                    robotCode = "flow_physical", resultCode = "PASS", reached = true, stopped = true,
+                    localizationPassed = true, cameraPresetConfirmed = true, reason = (string?)null,
+                    evidenceNote = "SIMULATED BACKEND TEST evidence; no physical robot test was run." });
+            Assert.Equal(HttpStatusCode.OK, verifyStart.StatusCode);
+        }
+
         // ADR-0060: Staff writes the narration after the POI check, and a second Staff approves it.
         using var noNarration = await Json(host.Client, HttpMethod.Post, "/api/staff/routes", staffToken,
             new { requestId = Guid.NewGuid(), expectedCurrentRevision = 0, name = "Flow Route", description = "API integration test",
@@ -801,14 +824,14 @@ public sealed class BusinessFlowIntegrationTests
             new { poiRevisionId, dwellSeconds = 15, headSteps = new[] { new { preset = "FRONT", holdSeconds = 5 } } },
             new { poiRevisionId = labRevisionId, dwellSeconds = 15, headSteps = new[] { new { preset = "FRONT", holdSeconds = 5 } } }
         };
-        // A start on the first stop's own position leaves the robot nowhere to go.
+        // A start on the first stop's own position leaves the robot nowhere to go: that POI is a stop (ADR-0083).
         using var startOnStop = await Json(host.Client, HttpMethod.Post, "/api/staff/routes", staffToken,
             new { requestId = Guid.NewGuid(), expectedCurrentRevision = 0, name = "Flow Route", description = "API integration test",
                 mapVersionId = mapId, startX = 0.5m, startY = 0.5m, startYaw = 0m, endMode = "LAST_POI",
                 endX = (decimal?)null, endY = (decimal?)null, endYaw = (decimal?)null, stops = routeStops });
         Assert.Equal(HttpStatusCode.Conflict, startOnStop.StatusCode);
         var startOnStopError = (await Body(startOnStop)).GetProperty("errors");
-        Assert.Equal("ROUTE_STOP_TOO_CLOSE", startOnStopError.GetProperty("code").GetString());
+        Assert.Equal("ROUTE_START_POI_IS_STOP", startOnStopError.GetProperty("code").GetString());
 
         var routeDraft = new { requestId = Guid.NewGuid(), expectedCurrentRevision = 0, name = "Flow Route",
             description = "API integration test", mapVersionId = mapId, startX = 0.5m, startY = 1.5m, startYaw = 0m,
