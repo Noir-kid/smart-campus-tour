@@ -10,6 +10,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int g_fail = 0;
@@ -76,6 +77,22 @@ static void rotor_settle(int a)
 	g_x[a] = e;
 }
 
+/* Mo hinh khe ro hop so TILT (test_tilt_backlash_never_drifts): g_mesh = vi
+ * tri mat nang phia motor (xung), mat ha cao hon g_play; g_head = goc dau that.
+ * g_gravity = 1: trong luong keo dau tut theo mat nang; 0: ma sat giu dau, dau
+ * chi di khi bi mat rang day. */
+static int g_play_on = 0;
+static long g_mesh, g_play, g_head;
+static int g_gravity;
+
+static void play_step(int up)
+{
+	g_mesh += up ? 1 : -1;
+	if (g_head < g_mesh) g_head = g_mesh;
+	if (g_head > g_mesh + g_play) g_head = g_mesh + g_play;
+	if (g_gravity) g_head = g_mesh;
+}
+
 static const HeadAxisPins PAN_PINS  = { &g_port[0][SIG_STEP], 1U, &g_port[0][SIG_DIR], 1U, 0U, &g_port[0][SIG_EN], 1U };
 static const HeadAxisPins TILT_PINS = { &g_port[1][SIG_STEP], 1U, &g_port[1][SIG_DIR], 1U, 0U, &g_port[1][SIG_EN], 1U };
 
@@ -123,6 +140,7 @@ static void tick(void)
 				rotor_settle(a);
 				if (fabs(g_x[a] - free) > 1e-9) g_slip[a]++;
 			}
+			if (g_play_on && a == 1) play_step(g_level[a][SIG_DIR]);
 			if (g_phys_on)
 			{
 				int32_t next = g_phys[a] + (g_level[a][SIG_DIR] ? 1 : -1);
@@ -164,6 +182,23 @@ static long run_ms_until_state_not(HeadState st_not, long max_ms)
 		if (st.state != st_not) return i + 1;
 	}
 	return -1;
+}
+
+/* HOME xong: het HOMING, roi het MOVING (dir +1: doan khu ro ngua them roi xuong
+ * lai sau khi ve 0). Bridge cung coi MOVING la "con chay", chi IDLE la xong. */
+static long run_home_ms(long max_ms)
+{
+	HeadStatus st;
+	long t = run_ms_until_state_not(HEAD_STATE_HOMING, max_ms);
+	if (t < 0) return -1;
+	HeadCore_GetStatus(&st);
+	if (st.state == HEAD_STATE_MOVING)
+	{
+		long t2 = run_ms_until_state_not(HEAD_STATE_MOVING, max_ms);
+		if (t2 < 0) return -1;
+		t += t2;
+	}
+	return t;
 }
 
 static int32_t cdeg_steps(uint8_t axis, int32_t cdeg)
@@ -371,7 +406,12 @@ static void test_both_axes_together(void)
 	CHECK(t > 0, "both axes finish");
 	CHECK(HeadCore_GetPositionSteps(HEAD_AXIS_PAN) == pt && HeadCore_GetPositionSteps(HEAD_AXIS_TILT) == tt, "both at their own targets (negative direction)");
 	CHECK(g_log[0].steps_fwd == 0, "PAN: all edges in the negative direction");
-	CHECK(g_log[1].steps_fwd == ap && g_log[1].steps_rev == -tt + ap, "TILT down: goes on past the target by the approach, then up to it");
+	{
+		int32_t apd = (HEAD_TILT_APPROACH_DIR < 0) ? ap : 0;   /* dir +1: di xuong khong them gi */
+		CHECK(g_log[1].steps_fwd == apd && g_log[1].steps_rev == -tt + apd,
+		      "TILT down: dir -1 goes on past the target by the approach then up; dir +1 goes straight down");
+		ap = apd;
+	}
 	CHECK(g_level[0][SIG_DIR] == 0, "DIR low for negative direction (no invert)");
 	CHECK(ap == 0 || g_level[1][SIG_DIR] == 1, "TILT finishes going up (DIR high)");
 	CHECK(g_log[0].bad_pulse == 0 && g_log[1].bad_pulse == 0, "pulse timing holds on both axes");
@@ -433,7 +473,7 @@ static void test_homing_against_hard_stop(void)
 		      HeadCore_Jog(1, 0, g_ms) == HEAD_ERR_BUSY && HeadCore_Zero() == HEAD_ERR_BUSY &&
 		      HeadCore_Home() == HEAD_ERR_BUSY,
 		      "every motion command is BUSY during homing");
-		long t = run_ms_until_state_not(HEAD_STATE_HOMING, 120000);
+		long t = run_home_ms(120000);
 		HeadCore_GetStatus(&st);
 		printf("       start pan %6.1f / tilt %6.1f deg -> homed in %5.1f s, lost steps at stop pan %ld tilt %ld\n",
 		       starts[k][0] / 100.0, starts[k][1] / 100.0, t / 1000.0, g_lost[0], g_lost[1]);
@@ -466,7 +506,7 @@ static void test_tilt_home_seek_is_27_deg(void)
 	phys_setup(0, 1800);
 	CHECK(HeadCore_Home() == HEAD_OK, "HOME accepted");
 	sync_pins();
-	long t = run_ms_until_state_not(HEAD_STATE_HOMING, 120000);
+	long t = run_home_ms(120000);
 	HeadStatus st; HeadCore_GetStatus(&st);
 	CHECK(t > 0 && st.state == HEAD_STATE_IDLE, "homing finishes");
 	CHECK(g_lost[1] == 0, "from +18 deg the 27 deg seek never reaches the stop");
@@ -518,7 +558,7 @@ static void test_homing_repeatable_rotor_model(void)
 			CHECK(HeadCore_Home() == HEAD_OK, "HOME accepted");
 			sync_pins();
 			for (int a = 0; a < (int)HEAD_AXIS_COUNT; a++) rotor_settle(a);   /* driver bat: roto hut ve can bang */
-			long t = run_ms_until_state_not(HEAD_STATE_HOMING, 120000);
+			long t = run_home_ms(120000);
 			HeadStatus st; HeadCore_GetStatus(&st);
 			if (t <= 0 || st.state != HEAD_STATE_IDLE) { CHECK(0, "homing finishes"); continue; }
 			for (int a = 0; a < (int)HEAD_AXIS_COUNT; a++)
@@ -583,10 +623,11 @@ static void test_homing_abort(void)
 	CHECK(HeadCore_Home() == HEAD_OK, "HOME again accepted");
 }
 
-/* TILT luon ket thuc bang doan di len (HEAD_TILT_APPROACH_CDEG, 03/12/2026). */
+/* dir -1 (03/12/2026): TILT luon ket thuc bang doan di len. */
 static void test_tilt_ends_going_up(void)
 {
 	printf("test_tilt_ends_going_up\n");
+	if (HEAD_TILT_APPROACH_DIR > 0) { printf("       (bo qua: HEAD_TILT_APPROACH_DIR = +1)\n"); return; }
 	const int32_t ap = cdeg_steps(1, HEAD_TILT_APPROACH_CDEG);
 	reset(); (void)HeadCore_Zero(); sync_pins(); clear_log();
 	(void)HeadCore_Command(0, -1000);
@@ -635,6 +676,129 @@ static void test_tilt_ends_going_up(void)
 	CHECK(g_log[0].bad_pulse == 0 && g_log[1].bad_pulse == 0, "pulse timing holds");
 }
 
+/* dir +1 (05/12/2026): moi lan di LEN thi ngua them roi xuong lai dung chung do;
+ * di xuong khong them gi. Doan cuoi luon la doan di xuong. */
+static void test_tilt_up_overshoots_then_back_down(void)
+{
+	printf("test_tilt_up_overshoots_then_back_down\n");
+	if (HEAD_TILT_APPROACH_DIR < 0) { printf("       (bo qua: HEAD_TILT_APPROACH_DIR = -1)\n"); return; }
+	const int32_t ap = cdeg_steps(1, HEAD_TILT_APPROACH_CDEG);
+	const int32_t micro_tilt = (int32_t)HEAD_TILT_MICROSTEP;
+	reset(); (void)HeadCore_Zero(); sync_pins(); clear_log();
+
+	/* Nhan len 1 lan: len het khe ro + 1 buoc, dung thi xuong lai het khe. */
+	CHECK(HeadCore_Step(0, 1) == HEAD_OK, "tap TILT +1");
+	CHECK(run_until_idle(20L * HEAD_TICK_HZ) > 0, "tap finishes");
+	CHECK(HeadCore_GetPositionSteps(1) == micro_tilt, "ends exactly one full step up");
+	CHECK(g_log[1].max_pos == micro_tilt + ap, "went up the backlash past the step first");
+	CHECK(g_log[1].steps_rev == ap && g_log[1].edges == micro_tilt + 2 * ap, "then exactly the backlash back down");
+	CHECK(g_level[1][SIG_DIR] == 0, "last motion is down");
+
+	clear_log();
+	(void)HeadCore_Step(0, 1); (void)run_until_idle(20L * HEAD_TICK_HZ);
+	CHECK(HeadCore_GetPositionSteps(1) == 2 * micro_tilt && g_log[1].steps_rev == ap,
+	      "every tap up does it again (the head sits on the same tooth after each tap)");
+
+	clear_log();
+	for (int i = 0; i < 5; i++) { (void)HeadCore_Step(0, 1); run_ms(2); }    /* 5 nhan nhanh */
+	(void)run_until_idle(20L * HEAD_TICK_HZ);
+	CHECK(HeadCore_GetPositionSteps(1) == 7 * micro_tilt && g_log[1].steps_rev == ap,
+	      "5 fast taps while still moving: one overshoot at the end, not five");
+
+	clear_log();
+	(void)HeadCore_Command(0, 1000);
+	CHECK(run_until_idle(20L * HEAD_TICK_HZ) > 0, "up to +10 deg finishes");
+	int32_t t10 = cdeg_steps(1, 1000);
+	CHECK(HeadCore_GetPositionSteps(1) == t10 && g_log[1].max_pos == t10 + ap && g_log[1].steps_rev == ap,
+	      "angle command up: overshoot by the backlash, back down to exactly +10 deg");
+
+	clear_log();
+	(void)HeadCore_Command(0, -500);
+	CHECK(run_until_idle(20L * HEAD_TICK_HZ) > 0 && HeadCore_GetPositionSteps(1) == cdeg_steps(1, -500), "down to -5 deg");
+	CHECK(g_log[1].steps_fwd == 0 && g_log[1].max_pos == t10, "going down adds nothing: no step up");
+
+	clear_log();
+	(void)HeadCore_Command(0, HEAD_TILT_LIMIT_CDEG);
+	CHECK(run_until_idle(20L * HEAD_TICK_HZ) > 0, "up to the soft limit finishes");
+	CHECK(g_log[1].max_pos <= cdeg_steps(1, HEAD_TILT_LIMIT_CDEG) + ap, "overshoot never goes past the limit by more than the backlash");
+	CHECK(HeadCore_GetPositionSteps(1) == cdeg_steps(1, HEAD_TILT_LIMIT_CDEG), "and still ends at the limit");
+
+	/* Giu phim len: chi mot lan khi nha (keepalive khong lam lai). */
+	(void)HeadCore_Command(0, 0); (void)run_until_idle(20L * HEAD_TICK_HZ);
+	clear_log();
+	for (int i = 0; i < 6; i++) { (void)HeadCore_Jog(0, 1, g_ms); run_ms(100); }
+	(void)HeadCore_Jog(0, 0, g_ms);
+	CHECK(run_ms_until_state_not(HEAD_STATE_MOVING, 5000) > 0, "hold up 0.6 s then release: finishes");
+	/* 2 lan doi DIR: bat dau di len (truoc do vua xuong ve 0), va mot lan lui xuong sau khi nha. */
+	CHECK(g_log[1].steps_rev == ap && g_log[1].dir_changes == 2, "one overshoot after the release, none during the hold");
+	CHECK(HeadCore_GetPositionSteps(1) == g_log[1].max_pos - ap, "ends the backlash below the highest point");
+
+	/* STOP dung han, khong lam doan khu ro. */
+	(void)HeadCore_Command(0, -1000); (void)run_until_idle(20L * HEAD_TICK_HZ);
+	(void)HeadCore_Command(0, 1500);
+	run_ms(200);
+	HeadCore_Halt();
+	CHECK(run_ms_until_state_not(HEAD_STATE_MOVING, 3000) > 0, "STOP while going up halts");
+	int32_t at = HeadCore_GetPositionSteps(1);
+	run_ms(1000);
+	CHECK(HeadCore_GetPositionSteps(1) == at, "STOP cancels the overshoot: no extra motion after it");
+
+	/* Host chi thay IDLE khi da xuong lai xong. */
+	clear_log();
+	(void)HeadCore_Command(0, 500);
+	run_ms(1); ticks(1);
+	HeadStatus st; int moving_all_along = 1;
+	for (int i = 0; i < 3000; i++)
+	{
+		run_ms(1); HeadCore_GetStatus(&st);
+		if (HeadCore_GetPositionSteps(1) != cdeg_steps(1, 500) && st.state != HEAD_STATE_MOVING) moving_all_along = 0;
+		if (st.state != HEAD_STATE_MOVING) break;
+	}
+	CHECK(moving_all_along && HeadCore_GetPositionSteps(1) == cdeg_steps(1, 500),
+	      "status stays MOVING through the overshoot and the way back (host waits for the real end)");
+	CHECK(g_log[0].bad_pulse == 0 && g_log[1].bad_pulse == 0, "pulse timing holds");
+}
+
+/* Khe ro that (2.5 do) voi ca hai gia dinh vat ly: sau moi chuoi lenh, goc dau
+ * that lech goc lenh mot HANG SO (0 hoac dung mot khe), khong bao gio cong
+ * don. Bu "di len luon bu, di xuong khong bu" ma khong co doan lui ve se lech
+ * them 2.5 do moi luot va truot test nay. */
+static void test_tilt_backlash_never_drifts(void)
+{
+	printf("test_tilt_backlash_never_drifts\n");
+	if (HEAD_TILT_APPROACH_CDEG == 0) { printf("       (bo qua: khu ro tat)\n"); return; }
+	static const int32_t seq[] = { -1000, 0, -1000, 0, 1500, -1800, 1200, 300, -600, 0 };
+	for (int g = 0; g < 2; g++)
+	{
+		reset(); (void)HeadCore_Zero(); sync_pins();
+		g_play_on = 1; g_gravity = g; g_mesh = 0; g_head = 0;
+		g_play = cdeg_steps(1, HEAD_TILT_APPROACH_CDEG);
+		/* Mot lan khu ro de dau vao trang thai lam viec (nhu sau HOME). */
+		(void)HeadCore_Command(0, 100); (void)run_until_idle(20L * HEAD_TICK_HZ);
+		(void)HeadCore_Command(0, -100); (void)run_until_idle(20L * HEAD_TICK_HZ);
+		long first = g_head - HeadCore_GetPositionSteps(1);
+		long worst = 0;
+		for (unsigned k = 0; k < sizeof(seq) / sizeof(seq[0]); k++)
+		{
+			(void)HeadCore_Command(0, seq[k]); (void)run_until_idle(20L * HEAD_TICK_HZ);
+			long d = (g_head - HeadCore_GetPositionSteps(1)) - first;
+			if (labs(d) > worst) worst = labs(d);
+		}
+		for (int i = 0; i < 4; i++) { (void)HeadCore_Step(0, 20); (void)run_until_idle(20L * HEAD_TICK_HZ); }
+		for (int i = 0; i < 4; i++) { (void)HeadCore_Step(0, -20); (void)run_until_idle(20L * HEAD_TICK_HZ); }
+		{
+			long d = (g_head - HeadCore_GetPositionSteps(1)) - first;
+			if (labs(d) > worst) worst = labs(d);
+		}
+		printf("       %s: constant offset %+.2f deg, worst change %.2f deg\n",
+		       g ? "gravity pulls the head" : "friction holds the head",
+		       first / (HeadCore_StepsPerCdeg(1) * 100.0f), worst / (HeadCore_StepsPerCdeg(1) * 100.0f));
+		CHECK(labs(first) == 0 || labs(first) == g_play, "head sits on one tooth face: offset is 0 or exactly one backlash");
+		CHECK(worst == 0, "the offset never changes, never accumulates");
+		g_play_on = 0;
+	}
+}
+
 static void test_step_taps(void)
 {
 	printf("test_step_taps\n");
@@ -649,9 +813,9 @@ static void test_step_taps(void)
 	       micro / (HeadCore_StepsPerCdeg(0) * 100.0f), micro_tilt / (HeadCore_StepsPerCdeg(1) * 100.0f));
 	(void)HeadCore_Step(0, -1); run_ms(1500);
 	{
-		long ap = cdeg_steps(1, HEAD_TILT_APPROACH_CDEG);
+		long ap = (HEAD_TILT_APPROACH_DIR < 0) ? cdeg_steps(1, HEAD_TILT_APPROACH_CDEG) : 0;
 		CHECK(HeadCore_GetPositionSteps(1) == -micro_tilt && g_log[1].edges == micro_tilt + 2 * ap,
-		      "tap TILT -1 = one full step down (HEAD_TILT_MICROSTEP pulses), plus the approach down and back up");
+		      "tap TILT -1 = one full step down (HEAD_TILT_MICROSTEP pulses), plus (dir -1) the approach down and back up");
 	}
 	for (int i = 0; i < 5; i++) { (void)HeadCore_Step(1, 0); run_ms(2); }   /* 5 nhan nhanh */
 	run_ms(1000);
@@ -689,12 +853,12 @@ static void test_jog_hold_and_deadman(void)
 	{
 		float tj = HEAD_JOG_SPEED_DPS * HeadCore_StepsPerCdeg(1) * 100.0f;
 		float stop = tj * tj / (2.0f * HEAD_ACCEL_DPS2 * HeadCore_StepsPerCdeg(1) * 100.0f);
-		long ap = cdeg_steps(1, HEAD_TILT_APPROACH_CDEG);
+		long ap = (HEAD_TILT_APPROACH_DIR < 0) ? cdeg_steps(1, HEAD_TILT_APPROACH_CDEG) : 0;
 		CHECK(t2 > 0 && t2 < 1500, "JOG,0,0 (release) halts promptly, then the TILT approach ends");
 		CHECK((float)(tilt_at_release - g_log[1].min_pos) <= stop + (float)ap + 5.0f,
 		      "after release TILT goes down no further than its stop distance plus the approach");
 		/* Ban nhanh: deadman 300 ms da dung JOG va xong doan di len truoc khi nha nut. */
-		CHECK(HeadCore_GetPositionSteps(1) == g_log[1].min_pos + ap || ap == 0, "and finishes going up by the approach");
+		CHECK(HeadCore_GetPositionSteps(1) == g_log[1].min_pos + ap, "and finishes going up by the approach (dir -1), or right where it stopped (dir +1)");
 	}
 
 	/* Truoc hai test duoi: dua PAN ve 0 de co du cho chay (giai doc lap voi
@@ -749,6 +913,8 @@ int main(void)
 	test_homing_repeatable_rotor_model();
 	test_homing_abort();
 	test_tilt_ends_going_up();
+	test_tilt_up_overshoots_then_back_down();
+	test_tilt_backlash_never_drifts();
 	test_step_taps();
 	test_jog_hold_and_deadman();
 	if (g_fail == 0) { printf("\nTAT CA TEST PASS\n"); return 0; }

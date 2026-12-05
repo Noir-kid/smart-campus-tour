@@ -193,18 +193,31 @@
 #define HEAD_TILT_LIMIT_CDEG 1800
 #endif
 
-/* TILT luon KET THUC bang mot doan DI LEN (03/12/2026). Khi cui xuong, ma sat
- * truc co the giu dau lai tren mat rang "dap xuong" thay vi de trong luc keo no
- * ve mat rang "nang len"; luc di len motor phai chay het khoang ro (~2.5 do)
- * moi nhac duoc dau, nen dau thap hon goc lenh. Vi vay moi lan TILT dung lai sau
- * khi di xuong (lenh goc, STEP, nha JOG), firmware cui them doan nay roi di len
- * lai dung doan nay: dau luon tua mat rang nang len, dung goc nhu sau HOME (HOME
- * cung ket thuc bang doan di len). Di len thi khong lam gi them. 0 = tat. */
+/* Khu ro hop so TILT bang mot doan VUOT QUA roi LUI VE (khe ro ~2.5 do).
+ * HEAD_TILT_APPROACH_CDEG = do dai doan nay (0 = tat), chieu: HEAD_TILT_APPROACH_DIR.
+ * Cach cu (dir -1, 03/12/2026): khi cui xuong, ma sat truc co the giu dau lai tren
+ * mat rang "dap xuong"; moi lan TILT dung sau khi di xuong, firmware cui them doan
+ * nay roi di len lai, nen dau luon tua mat rang nang len nhu sau HOME. */
 #ifndef HEAD_TILT_APPROACH_CDEG
 #define HEAD_TILT_APPROACH_CDEG 250
 #endif
+/* Chieu khu ro (05/12/2026):
+ *  +1 = sau moi lan DI LEN (nhan STEP, nha JOG, lenh goc, ve 0 sau HOME): ngua them
+ *       HEAD_TILT_APPROACH_CDEG roi xuong lai dung chung do. Di xuong khong them gi.
+ *       Nhan len 1 lan = motor len het khe ro + n buoc, dung thi lui xuong het khe.
+ *       Giu phim len: chi lam mot lan khi nha. Doan cuoi luon la doan DI XUONG, nen
+ *       dau dung o cung trang thai du ma sat giu dau hay trong luong keo dau.
+ *  -1 = cach cu (03/12/2026): sau moi lan DI XUONG thi cui them roi len lai.
+ * Doan vuot len khong vuot gioi han mem qua mot doan khu ro (ngua toi da 18 + 2.5
+ * do): phia tren phai con trong it nhat chung do. */
+#ifndef HEAD_TILT_APPROACH_DIR
+#define HEAD_TILT_APPROACH_DIR 1
+#endif
 #if (HEAD_TILT_HOME_DIR >= 0) || (HEAD_TILT_APPROACH_CDEG < 0)
 #error "HEAD_TILT_APPROACH_CDEG gia dinh vat can TILT o phia cui (HEAD_TILT_HOME_DIR < 0) va >= 0"
+#endif
+#if (HEAD_TILT_APPROACH_DIR != 1) && (HEAD_TILT_APPROACH_DIR != -1)
+#error "HEAD_TILT_APPROACH_DIR phai la 1 hoac -1"
 #endif
 
 #if (HEAD_PAN_LIMIT_CDEG >= HEAD_PAN_HOME_OFFSET_CDEG) || (HEAD_TILT_LIMIT_CDEG >= HEAD_TILT_HOME_OFFSET_CDEG)

@@ -70,7 +70,8 @@ cần 650 ns).
 | `HEAD_JOG_TIMEOUT_MS` | 300 | Deadman của JOG |
 | `HEAD_MAX_SPEED_DPS` | 60 °/s | Tốc độ trục ra |
 | `HEAD_ACCEL_DPS2` | 120 °/s² | Gia tốc trục ra |
-| `HEAD_TILT_APPROACH_CDEG` | 250 | TILT luôn kết thúc bằng đoạn đi lên: dừng sau khi đi xuống thì cúi thêm 2,5° rồi đi lên lại (03/12/2026, xem "Khử rơ TILT"). 0 = tắt |
+| `HEAD_TILT_APPROACH_CDEG` | 250 | Độ dài đoạn khử rơ TILT (bằng khe rơ hộp số, 2,5°). 0 = tắt. Xem "Khử rơ TILT" |
+| `HEAD_TILT_APPROACH_DIR` | +1 | Chiều khử rơ. **+1** (05/12/2026): sau mỗi lần **đi lên** thì ngửa thêm 2,5° rồi xuống lại; đi xuống không thêm gì. **−1** (cách cũ, 03/12/2026): sau mỗi lần đi xuống thì cúi thêm 2,5° rồi lên lại |
 | `HEAD_PAN_DIR_INVERT`, `HEAD_TILT_DIR_INVERT` | 0 | Đảo nếu quay ngược quy ước |
 
 Quy ước: PAN dương = quay trái (nhìn từ trên xuống, ngược chiều kim đồng hồ),
@@ -99,19 +100,34 @@ tắt (`head_park_on_shutdown`). Không được xoay tay PAN sang trái quá 16
 robot tắt. Muốn HOME được từ mọi vị trí thì đặt `HEAD_PAN_HOME_SEEK_CDEG` =
 36000 (trượt bước lâu hơn).
 
-**Khử rơ TILT (02/12/2026, bổ sung 03/12/2026):**
-- **Luôn kết thúc bằng đoạn đi lên (03/12).** Trên robot thật, cúi xuống rồi đi
-  lên thì đầu không về đúng góc: ma sát trục giữ đầu lại trên mặt răng "đạp
-  xuống" chứ trọng lực không kéo nó về mặt răng "nâng lên", nên lúc đi lên
-  motor phải chạy hết khoảng rơ mới nhấc được đầu. Firmware xử lý: mỗi khi TILT
-  dừng sau một chuyển động **đi xuống** (lệnh góc, STEP, nhả JOG hoặc deadman),
-  nó cúi thêm `HEAD_TILT_APPROACH_CDEG` (2,5°) rồi đi lên lại đúng chừng đó.
-  Đầu luôn dừng trên mặt răng nâng lên, giống hệt lúc HOME (HOME cũng kết thúc
-  bằng đoạn đi lên), nên offset 2250 vẫn đúng. Đi lên thì không thêm gì.
-  - Đoạn cúi thêm không bao giờ tới gần vật cản quá 1°.
-  - Trạng thái `head_state` vẫn là MOVING cho tới khi đi lên xong, nên host
-    chờ đúng lúc đầu dừng thật. Mỗi lần đi xuống tốn thêm khoảng 0,6 s.
-  - STOP thì dừng hẳn, không cúi thêm.
+**Khử rơ TILT (02/12/2026, đổi chiều 05/12/2026):**
+- Hộp số TILT có khe rơ khoảng 2,5°: bánh răng phía motor có mặt **nâng**
+  (đẩy đầu lên) và mặt **hạ** (đẩy đầu xuống), đầu nằm giữa hai mặt. Đầu
+  tựa mặt nào thì góc thật lệch góc đếm xung đúng chừng đó.
+- **Mặc định (`HEAD_TILT_APPROACH_DIR` = +1, 05/12):** mỗi khi TILT dừng sau
+  một chuyển động **đi lên** (nhấn STEP, nhả JOG hoặc deadman, lệnh góc, về 0
+  sau HOME), firmware ngửa thêm `HEAD_TILT_APPROACH_CDEG` (2,5°) rồi xuống lại
+  đúng chừng đó. Nhấn lên một lần = motor lên hết khe rơ cộng n bước, dừng thì
+  lùi xuống hết khe. Giữ phím lên thì chỉ làm **một lần** khi nhả; nhấn dồn
+  khi đầu còn đang chạy thì làm một lần lúc dừng hẳn. Đi xuống không thêm gì.
+  - Đoạn cuối luôn là đoạn **đi xuống**, nên đầu dừng ở cùng một trạng thái dù
+    ma sát giữ đầu hay trọng lượng kéo đầu theo. Góc thật lệch góc báo một
+    **hằng số** (0 hoặc đúng một khe), **không cộng dồn**
+    (`test_tilt_backlash_never_drifts` mô phỏng cả hai trường hợp).
+  - Không được "đi lên thì bù, đi xuống không bù" mà thiếu đoạn lùi về: mỗi
+    lượt cúi–ngửa đầu lệch thêm 2,5°, mô phỏng lệch tới 25° sau vài lần.
+  - Đoạn ngửa thêm có thể vượt giới hạn mềm tối đa 2,5° (ngửa tới 20,5°):
+    phía trên phải còn trống ít nhất chừng đó.
+  - `head_state` vẫn là MOVING cho tới khi xuống lại xong (cả sau HOME), nên
+    host chờ đúng lúc đầu dừng thật. Mỗi lần đi lên tốn thêm khoảng 0,6 s.
+  - STOP thì dừng hẳn, không làm đoạn khử rơ.
+  - **Hiệu chỉnh sau khi nạp:** HOME, áp thước thủy lên mặt đầu. Nếu ma sát
+    giữ đầu, đầu sẽ ngửa khoảng 2,5° (đầu tựa mặt hạ): giảm
+    `HEAD_TILT_HOME_OFFSET_CDEG` đi 250. Đầu thẳng thì giữ nguyên.
+- **Cách cũ (`HEAD_TILT_APPROACH_DIR` = −1, 03/12):** mỗi khi TILT dừng sau một
+  chuyển động **đi xuống** thì cúi thêm 2,5° rồi đi lên lại, nên đoạn cuối luôn
+  là đoạn đi lên (giống HOME), offset 2250 đúng không cần hiệu chỉnh. Đoạn cúi
+  thêm không bao giờ tới gần vật cản quá 1° (tính theo số xung).
 - Khi gắn Quest 3, trọng lượng kéo đầu về phía cúi trong khoảng **cúi 20° đến
   ngửa khoảng 4°** (tính trên file 3D: 1,37 kg, trọng tâm trước trục 24,6 mm,
   trên trục 175 mm; xem tài liệu dự án `tilt-khu-ro-bang-trong-luc.md`). Trong

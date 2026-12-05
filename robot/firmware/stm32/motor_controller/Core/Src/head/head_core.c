@@ -39,11 +39,15 @@ typedef struct
 	int32_t home_stop_steps;         /* vi tri vat can tinh tu 0, co dau */
 	uint32_t home_settle_start_ms;
 	uint8_t home_phase;              /* HOME_PHASE_* (chi main loop) */
-	/* Ket thuc bang doan di len (chi TILT, HEAD_TILT_APPROACH_CDEG; chi main loop). */
+	/* Khu ro bang doan vuot qua roi lui ve (chi TILT, HEAD_TILT_APPROACH_CDEG/_DIR;
+	 * chi main loop). dir +1: sau khi di LEN thi ngua them roi xuong lai;
+	 * dir -1: sau khi di XUONG thi cui them roi len lai. */
 	int32_t approach_steps;          /* 0 = tat */
-	int32_t approach_floor_steps;    /* cui them khong qua day: cach vat can 1 do */
-	int32_t approach_final;          /* vi tri dich that khi dang cui them / di len */
-	uint8_t approach_need;           /* chuyen dong cuoi co di xuong */
+	int32_t approach_dir;            /* +1 / -1: chieu cua chuyen dong can khu ro */
+	int32_t approach_floor_steps;    /* dir -1: cui them khong qua day (cach vat can 1 do) */
+	int32_t approach_ceil_steps;     /* dir +1: ngua them khong qua day */
+	int32_t approach_final;          /* vi tri dich that khi dang vuot / lui ve */
+	uint8_t approach_need;           /* chuyen dong cuoi di theo approach_dir */
 	uint8_t approach_phase;          /* APPROACH_* */
 } HeadAxis;
 
@@ -127,7 +131,9 @@ static void HeadCore_InitAxis(HeadAxis *a, const HeadAxisPins *pins,
 	a->home_settle_start_ms = 0U;
 	a->home_phase = HOME_PHASE_NONE;
 	a->approach_steps = 0;
+	a->approach_dir = -1;
 	a->approach_floor_steps = a->home_stop_steps;
+	a->approach_ceil_steps = a->limit_steps;
 	a->approach_final = 0;
 	a->approach_need = 0U;
 	a->approach_phase = APPROACH_NONE;
@@ -145,8 +151,11 @@ void HeadCore_Init(const HeadAxisPins *pan, const HeadAxisPins *tilt)
 	{
 		HeadAxis *t = &axes[HEAD_AXIS_TILT];
 		t->approach_steps = (int32_t)lroundf((float)HEAD_TILT_APPROACH_CDEG * t->steps_per_cdeg);
+		t->approach_dir = (HEAD_TILT_APPROACH_DIR > 0) ? 1 : -1;
 		/* Vat can TILT o phia cui (am): cui them khong qua 1 do truoc vat can. */
 		t->approach_floor_steps = t->home_stop_steps + (int32_t)lroundf(100.0f * t->steps_per_cdeg);
+		/* Phia ngua khong co vat can trong firmware: vuot gioi han mem toi da mot doan khu ro. */
+		t->approach_ceil_steps = t->limit_steps + t->approach_steps;
 	}
 	s_profile_div = 0U;
 	s_homing = 0U;
@@ -185,7 +194,8 @@ static int32_t HeadCore_CancelApproachLocked(HeadAxis *a)
 /* Lenh moi toi new_target: nho xem chuyen dong cuoi co di xuong khong. */
 static void HeadCore_NoteDirectionLocked(HeadAxis *a, int32_t new_target)
 {
-	a->approach_need = (uint8_t)((a->approach_steps > 0) && (new_target < a->pos));
+	a->approach_need = (uint8_t)((a->approach_steps > 0) &&
+	                             ((a->approach_dir > 0) ? (new_target > a->pos) : (new_target < a->pos)));
 }
 
 static int32_t HeadCore_ClampCdeg(int32_t cdeg, int32_t limit)
@@ -440,8 +450,9 @@ HeadResult HeadCore_Home(void)
 	return HEAD_OK;
 }
 
-/* Ket thuc bang doan di len (HEAD_TILT_APPROACH_CDEG): truc dung yen sau mot
- * chuyen dong di xuong -> cui them approach_steps -> di len lai dich that. */
+/* Khu ro (HEAD_TILT_APPROACH_CDEG): truc dung yen sau mot chuyen dong theo
+ * approach_dir -> vuot them approach_steps cung chieu -> lui ve dich that.
+ * dir +1: di len -> ngua them -> xuong lai; dir -1: di xuong -> cui them -> len lai. */
 static void HeadCore_ServiceApproach(void)
 {
 	for (uint8_t i = 0U; i < HEAD_AXIS_COUNT; i++)
@@ -463,10 +474,11 @@ static void HeadCore_ServiceApproach(void)
 		}
 		else if (a->approach_need != 0U)
 		{
-			int32_t dip = a->pos - a->approach_steps;
+			int32_t dip = a->pos + (a->approach_dir * a->approach_steps);
 			a->approach_need = 0U;
 			if (dip < a->approach_floor_steps) dip = a->approach_floor_steps;
-			if (dip < a->pos)
+			if (dip > a->approach_ceil_steps)  dip = a->approach_ceil_steps;
+			if (dip != a->pos)
 			{
 				a->approach_final = a->pos;
 				a->speed_cap = a->jog_sps;
@@ -542,6 +554,9 @@ void HeadCore_Service(uint32_t now_ms)
 			else if ((a->home_phase == HOME_PHASE_RETURN) && (HeadCore_IsMoving(i) == 0U))
 			{
 				a->home_phase = HOME_PHASE_NONE;
+				/* HOME ve 0 bang doan di len: dir +1 thi khu ro nhu moi lan di len, de
+				 * dau nam dung trang thai nhu sau nhung lan nhan len sau nay. */
+				a->approach_need = (uint8_t)((a->approach_steps > 0) && (a->approach_dir > 0));
 			}
 			if (a->home_phase != HOME_PHASE_NONE)
 			{
