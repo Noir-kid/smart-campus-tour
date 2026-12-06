@@ -70,7 +70,6 @@ class FleetBridgeNode(Node):
         self.declare_parameter('head_poi_radius_m', 0.6)
         self.declare_parameter('head_poi_refresh_sec', 5.0)
         self.declare_parameter('head_poi_nav_action', 'navigate_to_pose')
-        self.declare_parameter('head_poi_max_yaw_correction_deg', 0.0)
         # Mini PC diagnostics report (POST /api/fleet/v1/diagnostics): observation only, own HTTPS thread.
         self.declare_parameter('diagnostics_enabled', True)
         self.declare_parameter('diagnostics_url', '')
@@ -218,8 +217,7 @@ class FleetBridgeNode(Node):
                 from .head_ros import subscribe_poi_head
                 from .poi_head import PoiHeadDirector
                 director = PoiHeadDirector(
-                    head_actuator, float(self.get_parameter('head_poi_radius_m').value), self.get_logger().info,
-                    float(self.get_parameter('head_poi_max_yaw_correction_deg').value))
+                    head_actuator, float(self.get_parameter('head_poi_radius_m').value), self.get_logger().info)
                 subscribe_poi_head(self, director, str(self.get_parameter('head_poi_nav_action').value),
                                    self._latest_pose)
                 if block_while_driving:

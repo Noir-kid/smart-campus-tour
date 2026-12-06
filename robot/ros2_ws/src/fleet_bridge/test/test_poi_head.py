@@ -17,7 +17,6 @@ from fleet_bridge.poi_head import (
     nearest_poi,
     parse_pois_response,
     preset_action,
-    yaw_correction_deg,
 )
 
 FIXTURE = Path(__file__).resolve().parent / 'fixtures/fleet-head/pois-response.json'
@@ -213,52 +212,50 @@ if __name__ == '__main__':
     unittest.main()
 
 
-class YawCorrectionTests(unittest.TestCase):
-    """Nav2 stops within 0.30 rad of the POI yaw; the PAN makes up for it so the camera looks where Staff set it."""
+class NoYawCorrectionTests(unittest.TestCase):
+    """The PAN is the preset angle from the robot's front: the robot heading is never added (removed 06/12/2026)."""
 
     EAST = PoiTarget('e', 'Cổng', 0.0, 0.0, 'ANGLE:45,10', 0.0)
 
-    def arrive(self, poi, robot_yaw_deg, max_deg=30.0, logs=None):
+    def arrive(self, poi, robot_yaw_deg, logs=None):
         actuator = FakeActuator()
-        d = PoiHeadDirector(actuator, 0.6, (logs.append if logs is not None else None), max_deg)
+        d = PoiHeadDirector(actuator, 0.6, (logs.append if logs is not None else None))
         d.set_snapshot(PoiSnapshot('TOUR', True, (poi,)))
         d.on_goal_status([], None)
         d.on_goal_status([(b'g', SUCCEEDED)], (0.1, 0.0, math.radians(robot_yaw_deg)))
         return actuator.calls
 
-    def test_robot_stopped_turned_right_turns_the_head_further_left(self):
-        # Robot 10 deg clockwise of the POI yaw: 45 left of the robot would look 10 deg short, so 55.
-        self.assertEqual(self.arrive(self.EAST, -10.0), [('angle', 55.0, 10.0)])
-        self.assertEqual(self.arrive(self.EAST, 12.0), [('angle', 33.0, 10.0)])
+    def test_robot_stopped_off_the_poi_yaw_still_gets_exactly_the_preset(self):
+        # Nav2 may stop up to ~17 deg off the POI yaw (and further on a bad day): the PAN does not follow it.
+        for robot_yaw in (-60.0, -17.0, -10.0, 0.0, 12.0, 17.0, 90.0):
+            with self.subTest(robot_yaw=robot_yaw):
+                self.assertEqual(self.arrive(self.EAST, robot_yaw), [('angle', 45.0, 10.0)])
 
-    def test_front_left_and_right_are_corrected_too_and_clamped_to_the_limit(self):
-        front = PoiTarget('f', 'Sảnh', 0.0, 0.0, 'FRONT', 0.0)
-        self.assertEqual(self.arrive(front, 15.0), [('angle', -15.0, 0.0)])
-        edge = PoiTarget('l', 'Lab', 0.0, 0.0, 'ANGLE:145,0', 0.0)
-        self.assertEqual(self.arrive(edge, -25.0), [('angle', 160.0, 0.0)])
+    def test_front_left_and_right_are_the_robot_front_left_and_right(self):
+        for preset, pan in (('FRONT', 0.0), ('LEFT', 90.0), ('RIGHT', -90.0)):
+            with self.subTest(preset=preset):
+                poi = PoiTarget('f', 'Sảnh', 0.0, 0.0, preset, 0.0)
+                self.assertEqual(self.arrive(poi, 15.0), [('angle', pan, 0.0)])
+                self.assertEqual(self.arrive(poi, -15.0), [('angle', pan, 0.0)])
 
     def test_a_stored_pan_past_the_robot_limit_goes_to_160_and_says_so(self):
         logs = []
         far = PoiTarget('x', 'Kho', 0.0, 0.0, 'ANGLE:-165,5', 0.0)
-        self.assertEqual(self.arrive(far, 0.0, max_deg=0.0, logs=logs), [('angle', -160.0, 5.0)])
+        self.assertEqual(self.arrive(far, 12.0, logs=logs), [('angle', -160.0, 5.0)])
         self.assertTrue(any('PAN held at -160' in line for line in logs), logs)
-        self.assertEqual(self.arrive(PoiTarget('y', 'Kho', 0.0, 0.0, 'ANGLE:160,0', 0.0), 0.0, max_deg=0.0),
+        self.assertEqual(self.arrive(PoiTarget('y', 'Kho', 0.0, 0.0, 'ANGLE:160,0', 0.0), -12.0),
                          [('angle', 160.0, 0.0)])
 
-    def test_wraps_across_pi(self):
-        self.assertAlmostEqual(yaw_correction_deg(math.radians(175), math.radians(-175)), -10.0)
-        self.assertIsNone(yaw_correction_deg(None, 0.0))
-        self.assertIsNone(yaw_correction_deg(0.0, None))
-
-    def test_no_yaw_sweep_off_switch_or_a_large_error_leave_the_preset_as_set(self):
+    def test_no_poi_yaw_and_sweep_leave_the_preset_as_set(self):
         no_yaw = PoiTarget('n', 'Cổng', 0.0, 0.0, 'ANGLE:45,10')
         self.assertEqual(self.arrive(no_yaw, -10.0), [('angle', 45.0, 10.0)])
         sweep = PoiTarget('s', 'Sân', 0.0, 0.0, 'SWEEP:90', 0.0)
         self.assertEqual(self.arrive(sweep, -10.0), [('sweep', 90.0)])
-        self.assertEqual(self.arrive(self.EAST, -10.0, max_deg=0.0), [('angle', 45.0, 10.0)])
+
+    def test_logs_never_mention_a_yaw_correction(self):
         logs = []
-        self.assertEqual(self.arrive(self.EAST, -60.0, logs=logs), [('angle', 45.0, 10.0)])
-        self.assertTrue(any('not corrected' in line for line in logs))
+        self.arrive(self.EAST, -10.0, logs=logs)
+        self.assertFalse(any('yaw' in line.lower() for line in logs), logs)
 
     def test_two_value_pose_still_works(self):
         actuator = FakeActuator()
@@ -268,11 +265,9 @@ class YawCorrectionTests(unittest.TestCase):
         d.on_goal_status([(b'g', SUCCEEDED)], (0.1, 0.0))
         self.assertEqual(actuator.calls, [('angle', 45.0, 10.0)])
 
-    def test_correction_limit_is_checked(self):
-        for bad in (-1.0, 91.0):
-            with self.subTest(bad=bad):
-                with self.assertRaises(ValueError):
-                    PoiHeadDirector(FakeActuator(), 0.6, None, bad)
+    def test_the_old_correction_argument_is_gone(self):
+        with self.assertRaises(TypeError):
+            PoiHeadDirector(FakeActuator(), 0.6, None, 30.0)
 
 
 class DrivingTests(unittest.TestCase):
