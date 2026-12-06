@@ -180,6 +180,30 @@
 #ifndef HEAD_PAN_LIMIT_CDEG
 #define HEAD_PAN_LIMIT_CDEG 16000
 #endif
+
+/* BU DO RO HOP SO PAN KHI DOI CHIEU (06/12/2026). Truc PAN dung thang dung, trong
+ * luong dau khong ep banh rang ve phia nao: sau moi lan quay, banh rang nam yen o
+ * mat rang vua day. Khi DOI CHIEU, motor phai quay het khe ro moi day duoc dau,
+ * nen dau hut dung chung do. Firmware nho dau dang tua mat rang nao va moi lan
+ * doi chieu thi quay them dung khe ro; di tiep cung chieu thi khong them gi.
+ * Goc bao ve (FB pan_cdeg) la goc DAU, khong phai goc motor.
+ * HOME ket thuc bang doan quay TRAI (tu vat can phai ve 0), nen sau HOME dau tua
+ * mat rang quay trai va HEAD_PAN_HOME_OFFSET_CDEG giu nguyen.
+ * 0 = tat (mac dinh: chua do). DO TRUOC KHI DAT: HOME, lenh PAN +5 do, roi lenh
+ * giam dan 4.9, 4.8, ... do (moi lan 0.1 do); goc ma dau BAT DAU quay phai la G.
+ * Do ro = (5 - G) do; dat HEAD_PAN_BACKLASH_CDEG = 100 * (5 - G). Lam 3 lan lay
+ * trung binh. Xem docs/HEAD_PAN_TILT.md "Bu do ro PAN". */
+#ifndef HEAD_PAN_BACKLASH_CDEG
+#define HEAD_PAN_BACKLASH_CDEG 0
+#endif
+#if (HEAD_PAN_BACKLASH_CDEG < 0) || (HEAD_PAN_BACKLASH_CDEG > 500)
+#error "HEAD_PAN_BACKLASH_CDEG phai trong 0..500 (0..5 do); lon hon nua thi do lai hoac sua hop so"
+#endif
+/* Dat bu lon hon do ro that thi moi lan doi chieu dau vuot dich dung phan du. Giu
+ * khoang cach vat can: gioi han mem + bu + 1 do sai so HOME phai < canh vat can. */
+#if (HEAD_PAN_LIMIT_CDEG + HEAD_PAN_BACKLASH_CDEG + 100) >= HEAD_PAN_HOME_OFFSET_CDEG
+#error "HEAD_PAN_LIMIT_CDEG + HEAD_PAN_BACKLASH_CDEG + 1 do phai nho hon HEAD_PAN_HOME_OFFSET_CDEG"
+#endif
 /* Lenh goc ngoai +/-180 do la vo nghia: ERR,head_limit thay vi kep. */
 #ifndef HEAD_ANGLE_MAX_CDEG
 #define HEAD_ANGLE_MAX_CDEG 18000
@@ -329,6 +353,8 @@ void HeadCore_GetStatus(HeadStatus *status);
 /* Truy van theo truc (test / chan doan). */
 int32_t HeadCore_GetPositionSteps(uint8_t axis);
 int32_t HeadCore_GetTargetSteps(uint8_t axis);
+/* Goc DAU (xung) sau khi tinh khe ro; truc khong bu thi bang vi tri motor. */
+int32_t HeadCore_GetHeadSteps(uint8_t axis);
 uint8_t HeadCore_IsMoving(uint8_t axis);
 float   HeadCore_StepsPerCdeg(uint8_t axis);
 

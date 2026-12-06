@@ -45,6 +45,14 @@ typedef struct
 	int32_t approach_final;          /* vi tri dich that khi dang cui them / di len */
 	uint8_t approach_need;           /* chuyen dong cuoi co di xuong */
 	uint8_t approach_phase;          /* APPROACH_* */
+	/* Bu do ro khi doi chieu (chi PAN, HEAD_PAN_BACKLASH_CDEG; ghi trong critical
+	 * section). pos = vi tri motor (xung da phat). Dau tua mat rang "duong" (quay
+	 * trai) thi goc dau = pos; tua mat rang "am" thi goc dau = pos + lash_steps. */
+	int32_t lash_steps;              /* khe ro (xung), 0 = tat */
+	int32_t lash_off;                /* goc dau - pos khi dung yen, 0..lash_steps */
+	int32_t lash_head0;              /* goc dau luc bat dau doan dang chay */
+	int32_t head_target;             /* goc dau dich (STEP cong don vao day) */
+	int8_t lash_move;                /* 0 dung yen, +1 dang quay duong, -1 dang quay am */
 } HeadAxis;
 
 static HeadAxis axes[HEAD_AXIS_COUNT];
@@ -131,6 +139,11 @@ static void HeadCore_InitAxis(HeadAxis *a, const HeadAxisPins *pins,
 	a->approach_final = 0;
 	a->approach_need = 0U;
 	a->approach_phase = APPROACH_NONE;
+	a->lash_steps = 0;
+	a->lash_off = 0;
+	a->lash_head0 = 0;
+	a->head_target = 0;
+	a->lash_move = 0;
 
 	PIN_LOW(a->pins.step_port, a->pins.step_pin);
 	HeadCore_WriteDir(&a->pins, 1);
@@ -148,6 +161,8 @@ void HeadCore_Init(const HeadAxisPins *pan, const HeadAxisPins *tilt)
 		/* Vat can TILT o phia cui (am): cui them khong qua 1 do truoc vat can. */
 		t->approach_floor_steps = t->home_stop_steps + (int32_t)lroundf(100.0f * t->steps_per_cdeg);
 	}
+	axes[HEAD_AXIS_PAN].lash_steps =
+		(int32_t)lroundf((float)HEAD_PAN_BACKLASH_CDEG * axes[HEAD_AXIS_PAN].steps_per_cdeg);
 	s_profile_div = 0U;
 	s_homing = 0U;
 	s_jog_axes = 0U;
@@ -195,6 +210,87 @@ static int32_t HeadCore_ClampCdeg(int32_t cdeg, int32_t limit)
 	return cdeg;
 }
 
+static void HeadCore_HaltAxisLocked(HeadAxis *a);
+
+/* ---- Bu do ro khi doi chieu (HEAD_PAN_BACKLASH_CDEG, xem head_core.h) --------
+ * lash_steps = 0 thi goc dau = pos va moi ham duoi day khong doi gi. */
+
+/* Goc dau (xung) khi motor o pos. Goi trong critical section. */
+static int32_t HeadCore_HeadSteps(const HeadAxis *a, int32_t pos)
+{
+	if (a->lash_steps <= 0)
+	{
+		return pos;
+	}
+	if (a->lash_move > 0)
+	{
+		/* Quay duong: mat rang duong chua toi dau thi dau dung yen. */
+		return (pos > a->lash_head0) ? pos : a->lash_head0;
+	}
+	if (a->lash_move < 0)
+	{
+		/* Quay am: mat rang am nam truoc motor dung khe ro. */
+		return ((pos + a->lash_steps) < a->lash_head0) ? (pos + a->lash_steps) : a->lash_head0;
+	}
+	return pos + a->lash_off;
+}
+
+/* Doan dang chay xong (hoac bi thay): chot goc dau. Goi trong critical section. */
+static void HeadCore_LashCommitLocked(HeadAxis *a)
+{
+	int32_t off;
+
+	if ((a->lash_steps <= 0) || (a->lash_move == 0))
+	{
+		return;
+	}
+	off = HeadCore_HeadSteps(a, a->pos) - a->pos;
+	if (off < 0) off = 0;
+	if (off > a->lash_steps) off = a->lash_steps;
+	a->lash_off = off;
+	a->lash_move = 0;
+}
+
+/* Bat dau doan moi toi goc dau head_target (lenh goc, nhan STEP, bat dau giu JOG).
+ * Doi chieu thi motor quay them het khe ro; cung chieu thi khong them gi.
+ * Goi trong critical section. */
+static void HeadCore_LashBeginLocked(HeadAxis *a, uint8_t axis, int32_t head_target)
+{
+	int32_t head;
+
+	HeadCore_LashCommitLocked(a);
+	head = a->pos + a->lash_off;
+	a->head_target = head_target;
+	a->lash_head0 = head;
+	if (head_target > head)
+	{
+		a->lash_move = 1;
+		a->target = head_target;                   /* mat rang duong toi dich */
+	}
+	else if (head_target < head)
+	{
+		a->lash_move = -1;
+		a->target = head_target - a->lash_steps;   /* mat rang am toi dich */
+	}
+	else if (HeadCore_IsMoving(axis) != 0U)
+	{
+		HeadCore_HaltAxisLocked(a);
+	}
+	else
+	{
+		a->target = a->pos;
+	}
+}
+
+/* HOME, ZERO, OFF: coi dau tua mat rang duong. Goi trong critical section. */
+static void HeadCore_LashResetLocked(HeadAxis *a)
+{
+	a->lash_off = 0;
+	a->lash_move = 0;
+	a->lash_head0 = 0;
+	a->head_target = 0;
+}
+
 HeadResult HeadCore_Command(int32_t pan_cdeg, int32_t tilt_cdeg)
 {
 	int32_t pan_steps;
@@ -225,10 +321,20 @@ HeadResult HeadCore_Command(int32_t pan_cdeg, int32_t tilt_cdeg)
 	axes[HEAD_AXIS_TILT].speed_cap = axes[HEAD_AXIS_TILT].max_sps;
 	(void)HeadCore_CancelApproachLocked(&axes[HEAD_AXIS_PAN]);
 	(void)HeadCore_CancelApproachLocked(&axes[HEAD_AXIS_TILT]);
-	HeadCore_NoteDirectionLocked(&axes[HEAD_AXIS_PAN], pan_steps);
-	HeadCore_NoteDirectionLocked(&axes[HEAD_AXIS_TILT], tilt_steps);
-	axes[HEAD_AXIS_PAN].target = pan_steps;
-	axes[HEAD_AXIS_TILT].target = tilt_steps;
+	for (uint8_t i = 0U; i < HEAD_AXIS_COUNT; i++)
+	{
+		HeadAxis *a = &axes[i];
+		int32_t steps = (i == HEAD_AXIS_PAN) ? pan_steps : tilt_steps;
+		if (a->lash_steps > 0)
+		{
+			HeadCore_LashBeginLocked(a, i, steps);
+		}
+		else
+		{
+			HeadCore_NoteDirectionLocked(a, steps);
+			a->target = steps;
+		}
+	}
 	__enable_irq();
 	return HEAD_OK;
 }
@@ -252,6 +358,10 @@ static void HeadCore_HaltAxisLocked(HeadAxis *a)
 		stop_steps = (int32_t)ceilf((speed * speed) / (2.0f * a->accel_sps2));
 	}
 	a->target = a->pos + ((v < 0.0f) ? -stop_steps : stop_steps);
+	if (a->lash_steps > 0)
+	{
+		a->head_target = HeadCore_HeadSteps(a, a->target);   /* goc dau se dung lai */
+	}
 }
 
 HeadResult HeadCore_Step(int32_t pan_full_steps, int32_t tilt_full_steps)
@@ -289,6 +399,13 @@ HeadResult HeadCore_Step(int32_t pan_full_steps, int32_t tilt_full_steps)
 			s_jog_axes &= (uint8_t)~bit;
 		}
 		a->speed_cap = a->jog_sps;
+		if (a->lash_steps > 0)
+		{
+			/* Cong don vao goc DAU dich: nhan nhanh 5 lan = 5 buoc, khe ro chi bu khi doi chieu. */
+			int32_t base = (HeadCore_IsMoving(i) != 0U) ? a->head_target : HeadCore_HeadSteps(a, a->pos);
+			HeadCore_LashBeginLocked(a, i, HeadCore_ClampToLimit(a, (int64_t)base + ((int64_t)delta[i] * a->micro)));
+			continue;
+		}
 		/* Cong don vao DICH (khong phai vi tri): nhan nhanh 5 lan = 5 buoc. */
 		{
 			int32_t base = HeadCore_CancelApproachLocked(a);
@@ -322,7 +439,19 @@ HeadResult HeadCore_Jog(int8_t pan_dir, int8_t tilt_dir, uint32_t now_ms)
 	{
 		HeadAxis *a = &axes[i];
 		uint8_t bit = (uint8_t)(1U << i);
-		if (dir[i] != 0)
+		if ((dir[i] != 0) && (a->lash_steps > 0))
+		{
+			/* Bat dau giu (hoac doi chieu) moi tinh doan moi; goi lai cung chieu
+			 * (keepalive) chi gia han deadman. */
+			int32_t want = (dir[i] > 0) ? a->limit_steps : -a->limit_steps;
+			if (((s_jog_axes & bit) == 0U) || (a->head_target != want))
+			{
+				a->speed_cap = a->jog_sps;
+				HeadCore_LashBeginLocked(a, i, want);
+			}
+			s_jog_axes |= bit;
+		}
+		else if (dir[i] != 0)
 		{
 			a->speed_cap = a->jog_sps;
 			(void)HeadCore_CancelApproachLocked(a);
@@ -371,6 +500,7 @@ HeadResult HeadCore_Zero(void)
 		axes[i].speed_cap = axes[i].max_sps;
 		axes[i].approach_need = 0U;
 		axes[i].approach_phase = APPROACH_NONE;
+		HeadCore_LashResetLocked(&axes[i]);
 	}
 	s_zeroed = 1U;
 	s_enabled = 1U;
@@ -430,6 +560,7 @@ HeadResult HeadCore_Home(void)
 		a->home_phase = HOME_PHASE_SEEK;
 		a->approach_need = 0U;
 		a->approach_phase = APPROACH_NONE;
+		HeadCore_LashResetLocked(a);   /* HOME ve 0 bang doan quay duong: tua mat rang duong */
 	}
 	s_zeroed = 0U;
 	s_homing = 1U;
@@ -510,6 +641,16 @@ void HeadCore_Service(uint32_t now_ms)
 	if ((s_enabled != 0U) && (s_zeroed != 0U) && (s_homing == 0U))
 	{
 		HeadCore_ServiceApproach();
+		for (uint8_t i = 0U; i < HEAD_AXIS_COUNT; i++)
+		{
+			HeadAxis *a = &axes[i];
+			if ((a->lash_move != 0) && ((s_jog_axes & (1U << i)) == 0U) && (HeadCore_IsMoving(i) == 0U))
+			{
+				__disable_irq();
+				HeadCore_LashCommitLocked(a);
+				__enable_irq();
+			}
+		}
 	}
 
 	if (s_homing == 0U)
@@ -574,6 +715,7 @@ void HeadCore_Off(void)
 		axes[i].target = axes[i].pos;
 		axes[i].approach_need = 0U;
 		axes[i].approach_phase = APPROACH_NONE;
+		HeadCore_LashResetLocked(&axes[i]);
 		PIN_LOW(axes[i].pins.step_port, axes[i].pins.step_pin);
 	}
 	__enable_irq();
@@ -611,8 +753,8 @@ void HeadCore_GetStatus(HeadStatus *status)
 	if (status == NULL) return;
 
 	__disable_irq();
-	pan_pos = axes[HEAD_AXIS_PAN].pos;
-	tilt_pos = axes[HEAD_AXIS_TILT].pos;
+	pan_pos = HeadCore_HeadSteps(&axes[HEAD_AXIS_PAN], axes[HEAD_AXIS_PAN].pos);
+	tilt_pos = HeadCore_HeadSteps(&axes[HEAD_AXIS_TILT], axes[HEAD_AXIS_TILT].pos);
 	moving = (uint8_t)(HeadCore_IsMoving(HEAD_AXIS_PAN) | HeadCore_IsMoving(HEAD_AXIS_TILT) |
 	                   HeadCore_ApproachBusy(HEAD_AXIS_PAN) | HeadCore_ApproachBusy(HEAD_AXIS_TILT));
 	__enable_irq();
@@ -635,6 +777,16 @@ int32_t HeadCore_GetPositionSteps(uint8_t axis)
 int32_t HeadCore_GetTargetSteps(uint8_t axis)
 {
 	return (axis < HEAD_AXIS_COUNT) ? axes[axis].target : 0;
+}
+
+int32_t HeadCore_GetHeadSteps(uint8_t axis)
+{
+	int32_t head;
+	if (axis >= HEAD_AXIS_COUNT) return 0;
+	__disable_irq();
+	head = HeadCore_HeadSteps(&axes[axis], axes[axis].pos);
+	__enable_irq();
+	return head;
 }
 
 float HeadCore_StepsPerCdeg(uint8_t axis)

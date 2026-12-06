@@ -70,6 +70,7 @@ cần 650 ns).
 | `HEAD_JOG_TIMEOUT_MS` | 300 | Deadman của JOG |
 | `HEAD_MAX_SPEED_DPS` | 60 °/s | Tốc độ trục ra |
 | `HEAD_ACCEL_DPS2` | 120 °/s² | Gia tốc trục ra |
+| `HEAD_PAN_BACKLASH_CDEG` | 0 | Độ rơ hộp số PAN (centi-độ). Khác 0 thì mỗi lần PAN **đổi chiều**, motor quay thêm đúng chừng đó để đầu tới đúng góc lệnh (06/12/2026, xem "Bù độ rơ PAN"). 0 = tắt, vì chưa đo. Cho phép 0–500; giới hạn mềm + bù + 1° phải nhỏ hơn 174° |
 | `HEAD_TILT_APPROACH_CDEG` | 250 | TILT luôn kết thúc bằng đoạn đi lên: dừng sau khi đi xuống thì cúi thêm 2,5° rồi đi lên lại (03/12/2026, xem "Khử rơ TILT"). 0 = tắt |
 | `HEAD_PAN_DIR_INVERT`, `HEAD_TILT_DIR_INVERT` | 0 | Đảo nếu quay ngược quy ước |
 
@@ -138,8 +139,34 @@ robot tắt. Muốn HOME được từ mọi vị trí thì đặt `HEAD_PAN_HOM
   mà VMOT vẫn có, lần HOME sau có thể lệch tới ±2 bước. Khi đó tắt/bật nguồn
   cả robot rồi HOME lại.
 - Độ rơ hộp số PAN: HOME luôn tiếp cận vật cản từ cùng một phía nên độ rơ nằm
-  trong hằng số được hiệu chỉnh. Khi đổi chiều lúc chạy, độ rơ vẫn gây lệch
-  nhỏ.
+  trong hằng số được hiệu chỉnh. Khi đổi chiều lúc chạy, độ rơ gây lệch đúng
+  bằng khe rơ, trừ khi bật `HEAD_PAN_BACKLASH_CDEG` (xem "Bù độ rơ PAN").
+
+**Bù độ rơ PAN (06/12/2026):**
+- Trục PAN đứng thẳng, trọng lượng đầu không ép bánh răng về phía nào. Sau mỗi
+  lần quay, bánh răng nằm yên ở mặt răng vừa đẩy. Đổi chiều thì motor phải quay
+  hết khe rơ mới đẩy được đầu, nên nếu không bù, đầu hụt đúng chừng đó.
+- Bật `HEAD_PAN_BACKLASH_CDEG` thì firmware nhớ đầu đang tựa mặt răng nào. Mỗi
+  lần **đổi chiều** (lệnh góc, nhấn STEP, bắt đầu giữ JOG) motor quay thêm đúng
+  khe rơ. Đi tiếp cùng chiều, nhấn nhiều lần cùng chiều, hay giữ phím thì không
+  thêm gì. Góc báo về (`pan_cdeg`, `head/state`) là góc **đầu**, không phải góc
+  motor. HOME về 0 bằng đoạn quay trái, nên sau HOME đầu tựa mặt răng quay trái
+  và `HEAD_PAN_HOME_OFFSET_CDEG` giữ nguyên. STOP giữa chừng vẫn giữ đúng góc.
+- Đầu không bao giờ vượt giới hạn mềm ±160°: phần quay thêm nằm trong khe rơ.
+- Đặt sai độ rơ thì sai số chỉ bằng phần đặt lệch và **không cộng dồn**
+  (`tests/test_head_pan_lash.c`: lệch 0,3° thì sai tối đa 0,3° sau 60 lệnh
+  ngẫu nhiên).
+- **Cách đo** (cần 3 lần, lấy trung bình):
+  1. HOME. Dán một mẩu băng dính làm kim chỉ trên đầu, đặt thước đo góc cố định
+     trên thân xe.
+  2. Lệnh PAN +5°: action `head/set` của `stm32_bridge`, hoặc gửi thẳng
+     `HEAD,<seq>,500,0` qua cổng serial khi đã tắt `stm32_bridge`.
+  3. Lệnh giảm dần mỗi lần 0,1°: 4,9°, 4,8°, 4,7°… Ghi lại góc G đầu tiên mà kim
+     **bắt đầu** nhúc nhích.
+  4. Độ rơ = 5 − G (độ). Đặt `HEAD_PAN_BACKLASH_CDEG` = 100 × (5 − G), ví dụ
+     G = 3,6 thì đặt 140. Build và nạp lại firmware.
+  5. Kiểm tra: lệnh 30° từ bên trái (từ 60°) rồi từ bên phải (từ 0°). Hai lần
+     kim phải dừng cùng một vạch.
 - Ép nhẹ vào vật cản dưới 2 bước đủ (ví dụ TILT ở −18° khi mốc lệch về phía
   vật cản) không làm mất bước: rotor quay lại đúng chỗ khi rời vật cản.
 - Độ rơ hộp số TILT cũng nằm trong hằng số HOME. Qua hộp số 16:1, lực ép vào

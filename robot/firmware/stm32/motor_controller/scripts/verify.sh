@@ -76,9 +76,15 @@ gcc -std=gnu11 -Wall -Wextra -Werror -O0 \
     -I "$root/tests/stubs" -I "$root/Core/Inc" \
     "$root/tests/test_head_core.c" "$root/Core/Src/head/head_core.c" \
     -lm -o "$out/test_head_core_pan4"
+# Bu do ro PAN khi doi chieu (HEAD_PAN_BACKLASH_CDEG > 0): mo hinh khe ro that.
+gcc -std=gnu11 -Wall -Wextra -Werror -O0 \
+    -DHEAD_PAN_BACKLASH_CDEG=150 \
+    -I "$root/tests/stubs" -I "$root/Core/Inc" \
+    "$root/tests/test_head_pan_lash.c" "$root/Core/Src/head/head_core.c" \
+    -lm -o "$out/test_head_pan_lash"
 
 echo "== run =="
-for t in test_bno08x_parse test_bno08x_rearm test_usb_rx_queue test_motor_core test_usb_protocol test_motor_alarm_core test_motor_alarm_core_active_high test_motor_encoder_core test_head_core test_head_core_fast test_head_core_micro4 test_head_core_pan4; do
+for t in test_bno08x_parse test_bno08x_rearm test_usb_rx_queue test_motor_core test_usb_protocol test_motor_alarm_core test_motor_alarm_core_active_high test_motor_encoder_core test_head_core test_head_core_fast test_head_core_micro4 test_head_core_pan4 test_head_pan_lash; do
     echo "-- $t"
     "$out/$t"
 done
